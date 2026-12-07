@@ -1,1 +1,73 @@
-<!doctype html><html lang="fr"><meta charset="utf-8"><title>Atelier vidéo</title><body style="background:#0E0F12;color:#E8EAF0;font-family:Segoe UI">Atelier vidéo</body></html>
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Atelier vidéo</title>
+<link rel="stylesheet" href="style.css"></head><body>
+
+<div class="barre">
+  <div class="prise"><select id="sel" aria-label="Prise"></select><small id="titre"></small></div>
+  <div class="droite"><div class="stats" id="stats"></div><div class="zone" data-zone="haut"></div></div>
+</div>
+<div class="bandeau" id="alerte" role="status" hidden><span id="alerteTexte"></span></div>
+<div class="bande" id="bande"><canvas></canvas><div class="tete" id="tete"></div></div>
+
+<main>
+  <section class="lecteur">
+    <div class="zone" data-zone="video"></div>
+    <div class="ecrans" id="ecrans">
+      <div class="ecran" id="eMontage" data-nom="Montage"><video id="vr" controls preload="metadata"></video><div class="vide" hidden>Pas encore de montage pour cette prise.</div></div>
+      <div class="ecran" id="eRush" data-nom="Rush" hidden><video id="vb" controls preload="metadata"></video><div class="vide" hidden>Rush introuvable.</div></div>
+    </div>
+    <div class="zone" data-zone="sous"></div>
+    <div class="courante" id="courante"></div>
+  </section>
+  <section class="transcript">
+    <div class="outils">
+      <div id="filtres" style="display:contents"></div>
+      <label class="suivre"><input type="checkbox" id="suivre" checked> Suivre la lecture</label>
+      <input id="cherche" type="search" placeholder="Chercher un mot" aria-label="Chercher un mot">
+    </div>
+    <div class="liste" id="liste"></div>
+  </section>
+</main>
+
+<div class="tiroir" id="tiroir">
+  <header>
+    <button class="filtre" data-res="clips" aria-pressed="true">Banque de clips <span id="nc"></span></button>
+    <button class="filtre" data-res="ecrans" aria-pressed="false">Écrans OBS <span id="ne"></span></button>
+    <button class="btn" id="fermeTiroir">Fermer</button>
+  </header>
+  <div class="grille" id="grille"></div>
+</div>
+
+<dialog id="dlgConsignes">
+  <h2>Consignes</h2><p id="etatCopie"></p>
+  <textarea id="sortie" readonly></textarea>
+  <div class="pied"><button class="btn" data-ferme>Fermer</button></div>
+</dialog>
+
+<dialog id="dlgReprendre">
+  <h2>Reprendre d’anciennes notes</h2>
+  <p>Dans l’ancienne page de relecture, choisir la même prise, cliquer « Copier les consignes », puis coller ici.</p>
+  <textarea id="anciennes" aria-label="Anciennes consignes"></textarea>
+  <div class="pied"><button class="btn" data-ferme>Annuler</button><button class="btn plein" id="valideReprise">Reprendre ces notes</button></div>
+</dialog>
+
+<dialog id="dlgAide">
+  <h2>Raccourcis clavier</h2>
+  <dl class="raccourcis">
+    <dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Phrase d’avant, phrase d’après</dd>
+    <dt><kbd>Espace</kbd></dt><dd>Lecture / pause</dd>
+    <dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Reculer ou avancer de 2 s</dd>
+    <dt><kbd>N</kbd></dt><dd>Écrire une note sur la phrase choisie</dd>
+    <dt><kbd>Échap</kbd></dt><dd>Sortir de la note, fermer un panneau</dd>
+    <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>Montage, rush, les deux</dd>
+    <dt><kbd>/</kbd></dt><dd>Chercher un mot</dd>
+    <dt><kbd>C</kbd></dt><dd>Copier les consignes</dd>
+    <dt><kbd>B</kbd></dt><dd>Banque de clips et écrans</dd>
+  </dl>
+  <div class="pied"><button class="btn" id="reprendre">Reprendre d’anciennes notes</button><button class="btn" data-ferme>Fermer</button></div>
+</dialog>
+
+<div class="toast" id="toast" role="status"></div>
+<script src="boutons.js"></script>
+<script src="relecture.js"></script>
+</body></html>
