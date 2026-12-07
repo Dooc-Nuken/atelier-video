@@ -1,6 +1,6 @@
 [package]
 name = "atelier-video"
-version = "0.2.0"
+version = "0.3.0"
 description = "Atelier vidéo : relire et retoucher les montages"
 edition = "2021"
 
@@ -13,6 +13,7 @@ tauri = { version = "2", features = ["custom-protocol"] }
 tauri-plugin-single-instance = "2"
 serde_json = "1"
 percent-encoding = "2"
+rfd = { version = "0.15", default-features = false }
 
 [profile.release]
 strip = true

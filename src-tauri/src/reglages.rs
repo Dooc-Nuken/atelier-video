@@ -1,18 +1,27 @@
-//! Réglages des boutons : %APPDATA%\fr.dooc.ateliervideo\boutons.json
+//! Réglages des boutons et préréglages image et son : %APPDATA%\fr.dooc.ateliervideo\boutons.json et prereglages.json
 use crate::nas::ecrire_json;
 use serde_json::Value;
 use std::fs;
 use tauri::{AppHandle, Manager};
 
-fn fichier(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+fn fichier(app: &AppHandle, nom: &str) -> Result<std::path::PathBuf, String> {
     let d = app.path().app_config_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    Ok(d.join("boutons.json"))
+    Ok(d.join(nom))
 }
 
 #[tauri::command(async)]
 pub fn lire_boutons(app: AppHandle) -> Result<Option<Value>, String> {
-    let f = fichier(&app)?;
+    lire(&app, "boutons.json")
+}
+
+#[tauri::command(async)]
+pub fn lire_prereglages(app: AppHandle) -> Result<Option<Value>, String> {
+    lire(&app, "prereglages.json")
+}
+
+fn lire(app: &AppHandle, nom: &str) -> Result<Option<Value>, String> {
+    let f = fichier(app, nom)?;
     if !f.is_file() {
         return Ok(None);
     }
@@ -27,5 +36,10 @@ pub fn lire_boutons(app: AppHandle) -> Result<Option<Value>, String> {
 // Pas « async » : les écritures se suivent dans l'ordre des clics.
 #[tauri::command]
 pub fn ecrire_boutons(app: AppHandle, reglages: Value) -> Result<(), String> {
-    ecrire_json(&fichier(&app)?, &reglages)
+    ecrire_json(&fichier(&app, "boutons.json")?, &reglages)
+}
+
+#[tauri::command]
+pub fn ecrire_prereglages(app: AppHandle, reglages: Value) -> Result<(), String> {
+    ecrire_json(&fichier(&app, "prereglages.json")?, &reglages)
 }

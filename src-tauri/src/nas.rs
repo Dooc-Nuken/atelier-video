@@ -6,6 +6,7 @@ use serde_json::{json, Map, Value};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -99,8 +100,9 @@ pub fn liste_prises() -> Res<Vec<Value>> {
         for prise in fs::read_dir(serie.path()).into_iter().flatten().flatten() {
             let nom = format!("{}~{}", serie.file_name().to_string_lossy(), prise.file_name().to_string_lossy());
             if decoupe(&nom).is_ok() && prise.path().join("config.json").is_file() {
-                let titre = lire_json(&prise.path().join("config.json")).map(|c| c["titre"].clone()).unwrap_or_default();
-                out.push(json!({ "nom": nom, "titre": titre }));
+                let cfg = lire_json(&prise.path().join("config.json")).unwrap_or_default();
+                let montee = video(&nom, "rendu").is_ok_and(|f| f.is_file());
+                out.push(json!({ "nom": nom, "titre": cfg["titre"], "style": cfg["style"], "montee": montee }));
             }
         }
     }
@@ -157,7 +159,7 @@ fn dossier_points() -> PathBuf {
 #[tauri::command(async)]
 pub fn videos() -> Value {
     let film = |l: Option<Vec<String>>| -> Vec<String> {
-        l.unwrap_or_default().into_iter().filter(|f| f != "source.mp4" && mime(f).is_some_and(|m| m.starts_with("video"))).collect()
+        l.unwrap_or_default().into_iter().filter(|f| !f.starts_with("source.") && !f.starts_with('.') && mime(f).is_some_and(|m| m.starts_with("video"))).collect()
     };
     let points = film(liste(dossier_points()));
     if joignable().is_err() {
@@ -178,10 +180,44 @@ pub fn banque() -> Res<Value> {
     Ok(json!({ "clips": liste(racine().join("banque").join("clips")), "ecrans": liste(racine().join("ecrans")) }))
 }
 
-#[tauri::command(async)]
-pub fn ouvrir_dossier(nom: String) -> Res<()> {
+/// Fichier d'une vidéo de la colonne de gauche : « série~prise » (montage, sinon rush) ou « dossier/fichier ».
+pub fn fichier(id: &str) -> Res<PathBuf> {
+    let f = if id.contains('~') { video(id, "rendu").ok().filter(|f| f.is_file()).map_or_else(|| video(id, "rush"), Ok)? } else { chemin(id)? };
+    if f.is_file() {
+        return Ok(f);
+    }
     joignable()?;
-    std::process::Command::new("explorer.exe").arg(dossier(&nom)?).spawn().map(|_| ()).map_err(|e| e.to_string())
+    Err(format!("Fichier introuvable : {}", f.display()))
+}
+
+/// Ouvre l'explorateur avec la vidéo sélectionnée.
+#[tauri::command(async)]
+pub fn montrer(id: String) -> Res<()> {
+    let f = fichier(&id)?.to_string_lossy().replace('/', "\\");
+    std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{f}\"")).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Scripts écrits avant de tourner : scripts/<nom>.txt sur le NAS.
+#[tauri::command(async)]
+pub fn scripts() -> Res<Vec<Value>> {
+    joignable()?;
+    let mut l: Vec<(String, String)> = fs::read_dir(racine().join("scripts")).into_iter().flatten().flatten()
+        .filter_map(|e| Some((e.file_name().to_string_lossy().strip_suffix(".txt")?.to_string(), fs::read_to_string(e.path()).ok()?)))
+        .collect();
+    l.sort();
+    Ok(l.into_iter().map(|(nom, texte)| json!({ "nom": nom, "texte": texte })).collect())
+}
+
+#[tauri::command(async)]
+pub fn ecrire_script(nom: String, texte: String) -> Res<()> {
+    let interdit = |c: char| c.is_control() || r#"\/:*?"<>|"#.contains(c);
+    if nom.trim() != nom || nom.is_empty() || nom.chars().count() > 80 || nom.starts_with('.') || nom.ends_with('.') || nom.contains(interdit) {
+        return Err(r#"Nom de script refusé. Éviter \ / : * ? " < > | et le point au début ou à la fin."#.into());
+    }
+    joignable()?;
+    let d = racine().join("scripts");
+    let tmp = d.join(format!("{nom}.tmp"));
+    fs::create_dir_all(&d).and_then(|_| fs::write(&tmp, texte)).and_then(|_| fs::rename(&tmp, d.join(format!("{nom}.txt")))).map_err(|e| e.to_string())
 }
 
 fn mime(f: &str) -> Option<&'static str> {
@@ -199,7 +235,10 @@ fn mime(f: &str) -> Option<&'static str> {
 
 /// http://media.localhost/prise/<nom>/(rush|rendu), /clips/<fichier>, /ecrans/<fichier>
 fn chemin_media(url: &str) -> Res<PathBuf> {
-    let p = percent_encoding::percent_decode_str(url).decode_utf8().map_err(|e| e.to_string())?;
+    chemin(&percent_encoding::percent_decode_str(url).decode_utf8().map_err(|e| e.to_string())?)
+}
+
+fn chemin(p: &str) -> Res<PathBuf> {
     let parts: Vec<&str> = p.trim_matches('/').split('/').collect();
     let simple = |f: &str| !f.contains(['\\', ':']) && f != "..";
     let sur = |f: &str| simple(f) && mime(f).is_some();
@@ -231,7 +270,7 @@ pub fn media(req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
         let demande = req.headers().get("range").and_then(|h| h.to_str().ok());
         // Une vidéo n'est jamais envoyée d'un bloc (rush de 2 Go) : sans plage demandée, on envoie la première tranche.
         let demande = demande.or(type_.starts_with("video").then_some("bytes=0-"));
-        let r = Response::builder().header("Content-Type", type_).header("Accept-Ranges", "bytes");
+        let r = Response::builder().header("Content-Type", type_).header("Accept-Ranges", "bytes").header("Access-Control-Allow-Origin", "http://tauri.localhost");
         let Some(h) = demande else {
             let mut b = vec![];
             f.read_to_end(&mut b)?;

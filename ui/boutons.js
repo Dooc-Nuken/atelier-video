@@ -23,6 +23,8 @@ const icone=n=>ICONES[n]?`<svg class="ic" viewBox="0 0 7 7" aria-hidden="true">$
 const ZONES={haut:'En haut de la fenêtre',video:'Au-dessus de la vidéo',sous:'Sous la vidéo'};
 const bouton=(id,nom,icone,zone,visible=true)=>({id,nom,icone,zone,visible,action:id,couleur:''});
 const ORIGINE=[
+  bouton('nouveau','Nouveau montage','étoile','haut'),
+  bouton('scripts','Scripts','crayon','haut'),
   bouton('banque','Banque','grille','haut'),
   bouton('filmcraft','Ouvrir dans FilmCraft','film','haut'),
   bouton('aide','','question','haut'),
@@ -31,12 +33,14 @@ const ORIGINE=[
   bouton('apercu','Aperçu','aucune','video'),
   bouton('rush','Rush','aucune','video'),
   bouton('deux','Les deux','aucune','video'),
-  bouton('points','Silhouette en points','silhouette','sous'),
-  bouton('precedente','Phrase d’avant','haut','sous',false),
-  bouton('suivante','Phrase d’après','bas','sous',false),
-  bouton('lecture','Lecture / pause','lecture','sous',false),
-  bouton('note','Écrire une note','crayon','sous',false),
-  bouton('dossier','Dossier de la prise','dossier','sous',false),
+  bouton('precedente','','haut','sous'),
+  bouton('lecture','','lecture','sous'),
+  bouton('suivante','','bas','sous'),
+  bouton('couper','Couper','ciseaux','sous'),
+  bouton('note','Note','aucune','sous'),
+  bouton('points','Points et schémas','silhouette','sous'),
+  bouton('reglages','Image et son','oeil','sous'),
+  bouton('dossier','Explorateur','dossier','sous',false),
 ];
 let B=structuredClone(ORIGINE), modif=false;
 

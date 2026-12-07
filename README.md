@@ -1,10 +1,13 @@
 # Atelier vidéo
 
-Appli Windows (Tauri 2) pour monter par le texte les prises de `video-ia` : couper ou remettre une phrase, écouter l'aperçu, refaire le montage. Sans IA payante. Lancer : double-clic sur `Atelier vidéo.exe`.
+Appli Windows (Tauri 2) pour tourner, monter par le texte et retoucher les vidéos de `video-ia`. Sans IA payante. Lancer : double-clic sur `Atelier vidéo.exe`.
 
-- `ui/` : interface sans framework. `relecture.js` (prises, notes, vidéo), `boutons.js` (boutons d'origine, icônes), `modifier.js` (éditeur de boutons).
-- `src-tauri/src/` : `nas.rs` (lecture du NAS, notes, vidéos par tranches), `filmcraft.rs`, `reglages.rs`, `travail.rs` (lance `outils/travail.mjs`, embarqué dans l'exe : montage et silhouette en points).
-- « Refaire le montage » crée `prise-X-v2`, `-v3`… sur le PC et le NAS ; la prise d'origine n'est jamais modifiée. Rien n'est envoyé dans Immich.
-- Notes : `<prise>/notes-relecture.json` sur le NAS. Boutons : `%APPDATA%\fr.dooc.ateliervideo\boutons.json`.
+- `ui/` : interface sans framework, scripts dans le même espace global (un nom déclaré deux fois bloque tout un fichier). `relecture.js` (prises, notes, vidéo), `plans.js` (plans de l'aperçu, même calcul que `build.mjs`), `atelier.js` (nouveau rush, scripts et tournage, points, Immich), `reglages.js` (image, son, préréglages), `boutons.js` (boutons d'origine, icônes), `modifier.js` (éditeur de boutons).
+- `src-tauri/src/` : `nas.rs` (lecture du NAS, notes, scripts, vidéos par tranches), `filmcraft.rs`, `reglages.rs`, `travail.rs` (lance `outils/travail.mjs`).
+- `outils/` (embarqué dans l'exe) : `travail.mjs` (montage, essai en points, nouveau rush), `decoupe.mjs` (premier découpage : « coupé », hésitations, redites, script), `schemas.mjs` (schémas en points), `immich.mjs`.
+- Prise déjà montée : « Refaire le montage » crée `prise-X-v2`, `-v3`… sur le PC et le NAS, l'ancienne n'est jamais modifiée. Nouveau rush : `video-ia/montages/prise-<titre>`.
+- Immich : rien n'est envoyé sans un clic sur « Envoyer dans Immich ».
+- Choix et notes : `<prise>/notes-relecture.json` sur le NAS. Clés : `<mot>` note, `c<mot>` coupée ou gardée, `r<mot>` rognage et `i<mot>` illustration en images, `s<mot>` schéma, `g` image et son.
+- Boutons et préréglages : `%APPDATA%\fr.dooc.ateliervideo\`. Scripts : dossier `scripts` du NAS.
 - Compiler : `cargo build --release` dans `src-tauri/`, puis copier `target/release/atelier-video.exe` en `Atelier vidéo.exe`. Au premier lancement d'un exe neuf, Avast l'analyse ~15 s et peut fermer puis rouvrir la fenêtre.
 - Essais sans toucher aux vrais fichiers : variables `ATELIER_NAS`, `ATELIER_VIDEO_IA`, et `ATELIER_ESSAI=1` avec `WEBVIEW2_USER_DATA_FOLDER` pour ouvrir une 2e fenêtre.

@@ -29,11 +29,19 @@ fn main() {
             nas::videos,
             travail::lancer_travail,
             travail::arreter_travail,
-            nas::ouvrir_dossier,
+            nas::montrer,
+            nas::scripts,
+            nas::ecrire_script,
+            travail::immich_liste,
+            travail::immich_voir,
+            travail::immich_envoyer,
+            travail::choisir_rush,
             filmcraft::ouvrir_filmcraft,
             filmcraft::creer_filmcraft,
             reglages::lire_boutons,
-            reglages::ecrire_boutons
+            reglages::ecrire_boutons,
+            reglages::lire_prereglages,
+            reglages::ecrire_prereglages
         ])
         .build(tauri::generate_context!())
         .expect("Atelier vidéo n'a pas pu démarrer")

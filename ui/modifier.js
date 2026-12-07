@@ -13,14 +13,18 @@ function nettoie(l){
 async function lisReglages(){
   try{
     const r=await invoke('lire_boutons');
-    if(r){B=nettoie(r.boutons);historique=(r.historique||[]).map(nettoie)}
+    if(r){
+      B=nettoie(r.boutons);
+      // 0.3 : ces boutons, cachés au départ, deviennent visibles une fois.
+      if(!(r.version>=3))B=B.map(x=>!x.visible&&['precedente','lecture','suivante','note'].includes(x.id)?{...ORIGINE.find(o=>o.id===x.id)}:x);
+      historique=(r.historique||[]).map(nettoie)}
   }catch(e){toast('Réglages des boutons illisibles, boutons d’origine remis.')}
   rendMode();
 }
 async function change(nouveaux,hist){
   const ancien=[B,historique];
   B=nouveaux;historique=hist;rendMode();
-  try{await invoke('ecrire_boutons',{reglages:{boutons:B,historique}})}
+  try{await invoke('ecrire_boutons',{reglages:{version:3,boutons:B,historique}})}
   catch(e){[B,historique]=ancien;rendMode();toast('Réglage pas enregistré. '+clair(e))}
 }
 function rendMode(){
@@ -92,3 +96,5 @@ $('#formBouton').onsubmit=e=>{
 };
 $('#dlgBouton').addEventListener('close',()=>{if(avant){B=avant;avant=null}ouvert=null;rendMode()});
 lisReglages();
+metVue(vue);
+init();

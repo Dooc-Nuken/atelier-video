@@ -1,25 +1,98 @@
-//! Un travail long à la fois (montage, points) : lance `outils/travail.mjs`, relaie son avancement, sait l'arrêter.
+//! Un travail long à la fois (montage, points, nouveau rush) : lance `outils/travail.mjs`, relaie son avancement, sait l'arrêter.
+//! Les demandes courtes à Immich passent par le même script, sans attendre.
 use crate::{filmcraft, nas};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
-const SCRIPT: &str = include_str!("../../outils/travail.mjs");
+const SCRIPTS: [(&str, &str); 4] = [
+    ("travail.mjs", include_str!("../../outils/travail.mjs")),
+    ("decoupe.mjs", include_str!("../../outils/decoupe.mjs")),
+    ("schemas.mjs", include_str!("../../outils/schemas.mjs")),
+    ("immich.mjs", include_str!("../../outils/immich.mjs")),
+];
 /// Numéro du processus en cours.
 static EN_COURS: Mutex<Option<u32>> = Mutex::new(None);
 
+/// Pose les scripts à côté des données de l'appli (une fois par lancement) et démarre Node avec la demande.
+fn demarre(app: &AppHandle, demande: &Value) -> Result<Child, String> {
+    static POSE: Mutex<bool> = Mutex::new(false);
+    let dossier = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("outils");
+    let mut pose = POSE.lock().map_err(|e| e.to_string())?;
+    if !*pose {
+        std::fs::create_dir_all(&dossier).map_err(|e| e.to_string())?;
+        for (nom, texte) in SCRIPTS {
+            std::fs::write(dossier.join(nom), texte).map_err(|e| e.to_string())?;
+        }
+        *pose = true;
+    }
+    drop(pose);
+    let mut enfant = Command::new("node")
+        .arg(dossier.join("travail.mjs"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(filmcraft::SANS_CONSOLE)
+        .spawn()
+        .map_err(|e| format!("Node ne se lance pas : {e}"))?;
+    if let Some(mut entree) = enfant.stdin.take() {
+        let _ = entree.write_all(demande.to_string().as_bytes());
+    }
+    Ok(enfant)
+}
+
+fn immich(app: &AppHandle, mut demande: Value) -> Result<Value, String> {
+    demande["depot"] = json!(filmcraft::depot());
+    let sortie = demarre(app, &demande)?.wait_with_output().map_err(|e| e.to_string())?;
+    let texte = String::from_utf8_lossy(&sortie.stdout);
+    match texte.lines().last().and_then(|l| l.split_once(' ')) {
+        Some(("RESULTAT", t)) => serde_json::from_str(t).map_err(|e| e.to_string()),
+        Some(("ERREUR", t)) => Err(t.into()),
+        _ => Err("Immich : pas de réponse.".into()),
+    }
+}
+
+#[tauri::command(async)]
+pub fn immich_liste(app: AppHandle) -> Result<Value, String> {
+    immich(&app, json!({ "quoi": "immich-liste" }))
+}
+
+/// Ouvre la vidéo dans Immich. Faux si elle n'y est pas.
+#[tauri::command(async)]
+pub fn immich_voir(app: AppHandle, id: String) -> Result<bool, String> {
+    let r = immich(&app, json!({ "quoi": "immich-voir", "fichier": nas::fichier(&id)? }))?;
+    let Some(url) = r.as_str() else { return Ok(false) };
+    Command::new("explorer.exe").arg(url).spawn().map(|_| true).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn immich_envoyer(app: AppHandle, id: String) -> Result<Value, String> {
+    let nom = id.replace('~', "-");
+    let nom = nom.rsplit('/').next().unwrap_or(&nom);
+    let nom = nom.rsplit_once('.').map_or(nom, |(n, _)| n);
+    immich(&app, json!({ "quoi": "immich-envoyer", "fichier": nas::fichier(&id)?, "nom": nom }))
+}
+
+#[tauri::command(async)]
+pub fn choisir_rush() -> Option<String> {
+    rfd::FileDialog::new().set_title("Choisir un rush").add_filter("Vidéos", &["mp4", "mov", "mkv", "webm"]).pick_file().map(|f| f.to_string_lossy().into_owned())
+}
+
+/// `nom` : la prise, ou vide pour un nouveau rush.
 #[tauri::command(async)]
 pub fn lancer_travail(app: AppHandle, nom: String, mut travail: Value) -> Result<(), String> {
-    let (serie, prise) = nas::decoupe(&nom)?;
-    if !filmcraft::locale(&nom)?.join("config.json").is_file() {
-        return Err(format!("{prise} n'est pas sur ce PC, seulement sur le NAS."));
+    if !nom.is_empty() {
+        let (serie, prise) = nas::decoupe(&nom)?;
+        if !filmcraft::locale(&nom)?.join("config.json").is_file() {
+            return Err(format!("{prise} n'est pas sur ce PC, seulement sur le NAS."));
+        }
+        travail["serie"] = json!(serie);
+        travail["prise"] = json!(prise);
     }
     nas::joignable()?;
-    travail["serie"] = json!(serie);
-    travail["prise"] = json!(prise);
     travail["depot"] = json!(filmcraft::depot());
     travail["nas"] = json!(nas::racine());
 
@@ -27,30 +100,16 @@ pub fn lancer_travail(app: AppHandle, nom: String, mut travail: Value) -> Result
     if en_cours.is_some() {
         return Err("Un travail est déjà en cours.".into());
     }
-    let dossier = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&dossier).map_err(|e| e.to_string())?;
-    let script = dossier.join("travail.mjs");
-    std::fs::write(&script, SCRIPT).map_err(|e| e.to_string())?;
-    let mut enfant = Command::new("node")
-        .arg(&script)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(filmcraft::SANS_CONSOLE)
-        .spawn()
-        .map_err(|e| format!("Node ne se lance pas : {e}"))?;
+    let mut enfant = demarre(&app, &travail)?;
     *en_cours = Some(enfant.id());
     drop(en_cours);
-    if let Some(mut entree) = enfant.stdin.take() {
-        let _ = entree.write_all(travail.to_string().as_bytes());
-    }
     let sortie = enfant.stdout.take().ok_or("Pas de sortie")?;
     std::thread::spawn(move || {
         let mut fin = json!({ "erreur": "Arrêté" });
         for ligne in BufReader::new(sortie).lines().map_while(Result::ok) {
             match ligne.split_once(' ') {
                 Some(("ETAPE", t)) => drop(app.emit("travail", json!({ "etape": t }))),
-                Some(("RESULTAT", t)) => fin = json!({ "resultat": t, "quoi": travail["quoi"], "nom": nom }),
+                Some(("RESULTAT", t)) => fin = json!({ "resultat": serde_json::from_str::<Value>(t).unwrap_or_default(), "quoi": travail["quoi"], "nom": nom }),
                 Some(("ERREUR", t)) => fin = json!({ "erreur": t }),
                 _ => {}
             }
