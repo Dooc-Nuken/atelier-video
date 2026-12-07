@@ -1,6 +1,6 @@
 [package]
 name = "atelier-video"
-version = "0.1.0"
+version = "0.2.0"
 description = "Atelier vidéo : relire et retoucher les montages"
 edition = "2021"
 

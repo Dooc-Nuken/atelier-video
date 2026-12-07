@@ -7,7 +7,8 @@ let historique=[], avant=null, ouvert=null;
 function nettoie(l){
   const ok=(Array.isArray(l)?l:[]).filter(x=>ORIGINE.some(o=>o.id===x?.id)&&ACTIONS[x.action]&&ZONES[x.zone]).map(x=>({
     id:x.id,nom:String(x.nom??'').slice(0,40),icone:x.icone in ICONES?x.icone:'aucune',zone:x.zone,visible:x.visible!==false,action:x.action,couleur:/^#[0-9a-f]{6}$/i.test(x.couleur)?x.couleur:''}));
-  return [...ok,...ORIGINE.filter(o=>!ok.some(x=>x.id===o.id)).map(o=>({...o}))];
+  ORIGINE.forEach((o,i)=>{if(!ok.some(x=>x.id===o.id))ok.splice(i,0,{...o})});
+  return ok;
 }
 async function lisReglages(){
   try{
@@ -27,7 +28,7 @@ function rendMode(){
   $('#bandeModif').hidden=!modif;$('#modifier').hidden=modif;
   $('#retour').disabled=!historique.length;
   $('#origine').disabled=JSON.stringify(B)===JSON.stringify(ORIGINE);
-  rendBoutons();rendBande();
+  rendBoutons();
 }
 const metMode=m=>{modif=m;rendMode()};
 $('#modifier').onclick=()=>metMode(true);

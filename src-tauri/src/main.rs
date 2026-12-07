@@ -2,18 +2,22 @@
 mod filmcraft;
 mod nas;
 mod reglages;
+mod travail;
 
 use tauri::Manager;
 
 fn main() {
-    tauri::Builder::default()
-        // Un 2e double-clic sur l'exe ramène la fenêtre déjà ouverte.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+    let mut appli = tauri::Builder::default();
+    // Un 2e double-clic sur l'exe ramène la fenêtre déjà ouverte (sauf pour un essai à côté).
+    if std::env::var_os("ATELIER_ESSAI").is_none() {
+        appli = appli.plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(f) = app.get_webview_window("main") {
                 let _ = f.unminimize();
                 let _ = f.set_focus();
             }
-        }))
+        }));
+    }
+    appli
         .register_asynchronous_uri_scheme_protocol("media", |_, req, rep| {
             std::thread::spawn(move || rep.respond(nas::media(&req)));
         })
@@ -22,12 +26,20 @@ fn main() {
             nas::lire_prise,
             nas::ecrire_notes,
             nas::banque,
+            nas::videos,
+            travail::lancer_travail,
+            travail::arreter_travail,
             nas::ouvrir_dossier,
             filmcraft::ouvrir_filmcraft,
             filmcraft::creer_filmcraft,
             reglages::lire_boutons,
             reglages::ecrire_boutons
         ])
-        .run(tauri::generate_context!())
-        .expect("Atelier vidéo n'a pas pu démarrer");
+        .build(tauri::generate_context!())
+        .expect("Atelier vidéo n'a pas pu démarrer")
+        .run(|_, e| {
+            if let tauri::RunEvent::Exit = e {
+                travail::arreter_travail();
+            }
+        });
 }

@@ -4,9 +4,9 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
-const SANS_CONSOLE: u32 = 0x0800_0000;
+pub const SANS_CONSOLE: u32 = 0x0800_0000;
 
-fn depot() -> PathBuf {
+pub fn depot() -> PathBuf {
     std::env::var_os("ATELIER_VIDEO_IA").map_or_else(
         || PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("git").join("video-ia"),
         PathBuf::from,
@@ -14,7 +14,7 @@ fn depot() -> PathBuf {
 }
 
 /// Copie de travail de la prise sur ce PC.
-fn locale(nom: &str) -> Result<PathBuf, String> {
+pub fn locale(nom: &str) -> Result<PathBuf, String> {
     let (serie, prise) = nas::decoupe(nom)?;
     Ok(depot().join(serie).join(prise))
 }

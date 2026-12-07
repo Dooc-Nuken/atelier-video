@@ -1,6 +1,7 @@
 //! Prises, notes et vidéos rangées sur le NAS. Même rangement que `serveur.mjs` (dépôt video-ia) :
 //! projets/<série>/prise-X/{config.json,projet/}, livrables/<série>-prise-X/video.mp4.
 //! L'identifiant d'une prise est « série~prise-X ».
+use crate::filmcraft;
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
@@ -71,7 +72,14 @@ fn video(nom: &str, quoi: &str) -> Res<PathBuf> {
     }
     let cfg = lire_json(&d.join("config.json"))?;
     let rush = cfg["rush"].as_str().and_then(|r| Path::new(r).file_name()).ok_or("Rush absent de config.json")?;
-    Ok(d.join("projet").join(rush))
+    let f = d.join("projet").join(rush);
+    // Une version « -v2 » faite par l'appli partage le rush de la prise d'origine.
+    if let Some((base, n)) = nom.rsplit_once("-v") {
+        if !f.is_file() && n.parse::<u32>().is_ok() {
+            return Ok(dossier(base)?.join("projet").join(rush));
+        }
+    }
+    Ok(f)
 }
 
 fn lire_notes(nom: &str) -> Res<Map<String, Value>> {
@@ -83,7 +91,7 @@ fn lire_notes(nom: &str) -> Res<Map<String, Value>> {
 }
 
 #[tauri::command(async)]
-pub fn liste_prises() -> Res<Vec<String>> {
+pub fn liste_prises() -> Res<Vec<Value>> {
     joignable()?;
     let mut out = vec![];
     let projets = racine().join("projets");
@@ -91,11 +99,12 @@ pub fn liste_prises() -> Res<Vec<String>> {
         for prise in fs::read_dir(serie.path()).into_iter().flatten().flatten() {
             let nom = format!("{}~{}", serie.file_name().to_string_lossy(), prise.file_name().to_string_lossy());
             if decoupe(&nom).is_ok() && prise.path().join("config.json").is_file() {
-                out.push(nom);
+                let titre = lire_json(&prise.path().join("config.json")).map(|c| c["titre"].clone()).unwrap_or_default();
+                out.push(json!({ "nom": nom, "titre": titre }));
             }
         }
     }
-    out.sort();
+    out.sort_by_key(|p| p["nom"].to_string());
     Ok(out)
 }
 
@@ -104,11 +113,13 @@ pub fn lire_prise(nom: String) -> Res<Value> {
     joignable()?;
     let d = dossier(&nom)?;
     let segs = d.join("projet").join("segments.json");
+    let silences = lire_json(&d.join("projet").join("silences.json")).unwrap_or(json!([]));
     Ok(json!({
         "name": nom,
         "cfg": lire_json(&d.join("config.json"))?,
         "words": lire_json(&d.join("projet").join("transcript.json"))?,
         "segs": if segs.is_file() { lire_json(&segs)?["segs"].take() } else { json!([]) },
+        "silences": silences,
         "notes": lire_notes(&nom)?,
         "hasRendu": video(&nom, "rendu").is_ok_and(|f| f.is_file()),
         "hasRush": video(&nom, "rush").is_ok_and(|f| f.is_file()),
@@ -132,14 +143,38 @@ pub fn ecrire_notes(nom: String, changements: Map<String, Value>) -> Res<()> {
     ecrire_json(&dossier(&nom)?.join(NOTES), &json!({ "prise": nom, "cle": "index du premier mot de la phrase", "notes": notes }))
 }
 
+fn liste(d: PathBuf) -> Option<Vec<String>> {
+    let mut l: Vec<String> = fs::read_dir(d).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|f| mime(f).is_some()).collect();
+    l.sort();
+    Some(l)
+}
+
+fn dossier_points() -> PathBuf {
+    filmcraft::depot().join("test-pitch").join("essais").join("points")
+}
+
+/// Vidéos sans texte à relire : essais en points (sur ce PC), écrans OBS, montages finis qui ne viennent pas d'une prise.
+#[tauri::command(async)]
+pub fn videos() -> Value {
+    let film = |l: Option<Vec<String>>| -> Vec<String> {
+        l.unwrap_or_default().into_iter().filter(|f| f != "source.mp4" && mime(f).is_some_and(|m| m.starts_with("video"))).collect()
+    };
+    let points = film(liste(dossier_points()));
+    if joignable().is_err() {
+        return json!({ "points": points, "ecrans": [], "montages": [] });
+    }
+    let mut montages: Vec<String> = fs::read_dir(racine().join("livrables")).into_iter().flatten().flatten()
+        .filter(|e| e.path().join("video.mp4").is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.contains("-prise-"))
+        .collect();
+    montages.sort();
+    json!({ "points": points, "ecrans": film(liste(racine().join("ecrans"))), "montages": montages })
+}
+
 #[tauri::command(async)]
 pub fn banque() -> Res<Value> {
     joignable()?;
-    let liste = |d: PathBuf| {
-        let mut l: Vec<String> = fs::read_dir(d).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|f| mime(f).is_some()).collect();
-        l.sort();
-        Some(l)
-    };
     Ok(json!({ "clips": liste(racine().join("banque").join("clips")), "ecrans": liste(racine().join("ecrans")) }))
 }
 
@@ -166,10 +201,13 @@ fn mime(f: &str) -> Option<&'static str> {
 fn chemin_media(url: &str) -> Res<PathBuf> {
     let p = percent_encoding::percent_decode_str(url).decode_utf8().map_err(|e| e.to_string())?;
     let parts: Vec<&str> = p.trim_matches('/').split('/').collect();
-    let sur = |f: &str| !f.contains(['\\', ':']) && f != ".." && mime(f).is_some();
+    let simple = |f: &str| !f.contains(['\\', ':']) && f != "..";
+    let sur = |f: &str| simple(f) && mime(f).is_some();
     match parts[..] {
         ["prise", nom, quoi @ ("rush" | "rendu")] => video(nom, quoi),
         ["clips", f] if sur(f) => Ok(racine().join("banque").join("clips").join(f)),
+        ["points", f] if sur(f) => Ok(dossier_points().join(f)),
+        ["montages", d] if simple(d) => Ok(racine().join("livrables").join(d).join("video.mp4")),
         ["ecrans", f] if sur(f) => Ok(racine().join("ecrans").join(f)),
         _ => Err("introuvable".into()),
     }

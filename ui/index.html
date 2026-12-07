@@ -3,8 +3,8 @@
 <link rel="stylesheet" href="style.css"></head><body>
 
 <div class="barre">
-  <div class="prise"><select id="sel" aria-label="Prise"></select><small id="titre"></small></div>
-  <div class="droite"><div class="stats" id="stats"></div><div class="zone" data-zone="haut"></div><button class="btn nu" id="modifier" title="Changer les boutons">Modifier</button></div>
+  <div class="prise"><b id="titre"></b><small id="stats"></small></div>
+  <div class="droite"><div class="zone" data-zone="haut"></div><button class="btn nu" id="modifier" title="Changer les boutons">Modifier</button></div>
 </div>
 <div class="bandeau" id="bandeModif" hidden>
   <span>Double-clic sur un bouton pour le changer. Les boutons en pointillés sont cachés.</span>
@@ -13,17 +13,27 @@
   <button class="btn plein" id="termine">Terminé</button>
 </div>
 <div class="bandeau" id="alerte" role="status" hidden><span id="alerteTexte"></span></div>
-<div class="bande" id="bande"><canvas></canvas><div class="tete" id="tete"></div></div>
+<div class="bandeau" id="travail" role="status" hidden><span id="travailTexte"></span><button class="btn" id="arreter">Arrêter</button></div>
+<div class="bandeau" id="changes" hidden>
+  <span id="changesTexte"></span>
+  <button class="btn" id="toutAnnuler">Tout annuler</button>
+  <button class="btn" id="ecouter">Écouter l’aperçu</button>
+  <button class="btn plein" id="refaire">Refaire le montage</button>
+</div>
 
 <main>
+  <nav class="biblio" id="biblio" aria-label="Vidéos"></nav>
   <section class="lecteur">
     <div class="zone" data-zone="video"></div>
     <div class="ecrans" id="ecrans">
       <div class="ecran" id="eMontage" data-nom="Montage"><video id="vr" controls preload="metadata"></video><div class="vide" hidden>Pas encore de montage pour cette prise.</div></div>
       <div class="ecran" id="eRush" data-nom="Rush" hidden><video id="vb" controls preload="metadata"></video><div class="vide" hidden>Rush introuvable.</div></div>
     </div>
+    <div class="bande" id="bande">
+      <div class="legende"><span id="bandeTexte"></span><span id="bandeDuree"></span></div>
+      <div class="pistes"><div id="blocs"></div><div class="tete" id="tete"></div></div>
+    </div>
     <div class="zone" data-zone="sous"></div>
-    <div class="courante" id="courante"></div>
   </section>
   <section class="transcript">
     <div class="outils">
@@ -61,17 +71,24 @@
   <h2>Raccourcis clavier</h2>
   <dl class="raccourcis">
     <dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Phrase d’avant, phrase d’après</dd>
+    <dt><kbd>X</kbd></dt><dd>Couper ou remettre la phrase choisie</dd>
+    <dt><kbd>Double-clic</kbd></dt><dd>Lire à partir de cette phrase</dd>
     <dt><kbd>Espace</kbd></dt><dd>Lecture / pause</dd>
     <dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Reculer ou avancer de 2 s</dd>
     <dt><kbd>N</kbd></dt><dd>Écrire une note sur la phrase choisie</dd>
     <dt><kbd>Échap</kbd></dt><dd>Sortir de la note, fermer un panneau</dd>
-    <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>Montage, rush, les deux</dd>
+    <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd></dt><dd>Montage, rush, les deux, aperçu</dd>
     <dt><kbd>/</kbd></dt><dd>Chercher un mot</dd>
     <dt><kbd>C</kbd></dt><dd>Copier les consignes</dd>
     <dt><kbd>F</kbd></dt><dd>Ouvrir dans FilmCraft</dd>
     <dt><kbd>B</kbd></dt><dd>Banque de clips et écrans</dd>
   </dl>
   <div class="pied"><button class="btn" id="reprendre">Reprendre d’anciennes notes</button><button class="btn" data-ferme>Fermer</button></div>
+</dialog>
+
+<dialog id="dlgTravail">
+  <h2>Le travail a échoué</h2><p id="etatTravail"></p>
+  <div class="pied"><button class="btn" data-ferme>Fermer</button></div>
 </dialog>
 
 <dialog id="dlgFilmcraft">

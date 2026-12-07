@@ -5,17 +5,20 @@ const fmt=t=>{const m=Math.floor(t/60);return m+':'+(t-m*60).toFixed(1).padStart
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pluriel=(n,m)=>`${n} ${m}${n>1?'s':''}`;
 const vr=$('#vr'), vb=$('#vb');
-let P=null, actif=-1, joue=-1, filtre='toutes', vue=localStorage.getItem('vue')||'montage', banque=null, res='clips';
+let P=null, actif=-1, joue=-1, filtre='toutes', vue=localStorage.getItem('vue')||'montage', banque=null, res='clips', biblio=[], courant='', enTravail=false;
 const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('vu');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('vu'),2600)};
 
 const ACTIONS={
   copier:{nom:'Copier les consignes',touche:'C',fait:()=>copier()},
   filmcraft:{nom:'Ouvrir dans FilmCraft',touche:'F',fait:()=>filmcraft()},
   banque:{nom:'Ouvrir la banque de clips',touche:'B',sansPrise:true,presse:()=>$('#tiroir').classList.contains('ouvert'),fait:()=>tiroir()},
-  montage:{nom:'Voir le montage',touche:'1',sansPrise:true,presse:()=>vue==='montage',fait:()=>metVue('montage')},
-  rush:{nom:'Voir le rush',touche:'2',sansPrise:true,presse:()=>vue==='rush',fait:()=>metVue('rush')},
-  deux:{nom:'Voir les deux',touche:'3',sansPrise:true,presse:()=>vue==='deux',fait:()=>metVue('deux')},
-  lecture:{nom:'Lecture / pause',touche:'Espace',repete:true,fait:()=>{const v=principal();v.paused?v.play().catch(()=>{}):v.pause()}},
+  montage:{nom:'Voir le montage',touche:'1',presse:()=>vue==='montage',fait:()=>metVue('montage')},
+  rush:{nom:'Voir le rush',touche:'2',presse:()=>vue==='rush',fait:()=>metVue('rush')},
+  deux:{nom:'Voir les deux',touche:'3',presse:()=>vue==='deux',fait:()=>metVue('deux')},
+  apercu:{nom:'Aperçu : le rush sans les phrases coupées',touche:'4',presse:()=>vue==='apercu',fait:()=>metVue('apercu')},
+  couper:{nom:'Couper ou remettre la phrase',touche:'X',repete:true,fait:()=>actif<0?toast('Choisir une phrase d’abord'):bascule(actif)},
+  points:{nom:'Silhouette en points de la phrase choisie',fait:()=>points()},
+  lecture:{nom:'Lecture / pause',touche:'Espace',repete:true,sansPrise:true,fait:()=>{const v=principal();v.paused?v.play().catch(()=>{}):v.pause()}},
   precedente:{nom:'Phrase d’avant',touche:'↑',repete:true,fait:()=>voisine(-1)},
   suivante:{nom:'Phrase d’après',touche:'↓',repete:true,fait:()=>voisine(1)},
   note:{nom:'Écrire une note',touche:'N',fait:()=>focusNote(actif<0?+($('.ph')?.dataset.k??-1):actif)},
@@ -32,13 +35,15 @@ const enAttente=()=>Object.keys(localStorage).filter(k=>k.startsWith('attente:')
 const noteDe=(p,N)=>Object.keys(N).filter(i=>+i>=p.a&&+i<=p.b).sort((x,y)=>x-y).map(i=>N[i]).join(' / ');
 const applique=(N,ch)=>{for(const [i,v] of Object.entries(ch))if(v===null)delete N[i];else N[i]=v;return N};
 let envoi=null, minuteur=0;
+function garde(ch,nom=P.name){
+  localStorage.setItem('attente:'+nom,JSON.stringify({...lit('attente:'+nom),...ch}));
+  clearTimeout(minuteur);minuteur=setTimeout(envoie,300);
+}
 function metNote(p,v){
   const ch={};
   for(const i of Object.keys(P.notes))if(+i>=p.a&&+i<=p.b)ch[i]=null;
   ch[p.a]=v||null;
-  applique(P.notes,ch);
-  localStorage.setItem('attente:'+P.name,JSON.stringify({...lit('attente:'+P.name),...ch}));
-  clearTimeout(minuteur);minuteur=setTimeout(envoie,300);
+  applique(P.notes,ch);garde(ch);
 }
 function envoie(){
   clearTimeout(minuteur);
@@ -58,7 +63,9 @@ function envoie(){
   })();
 }
 // À la fermeture, on finit d'écrire (3 s au plus).
-window.__TAURI__.window.getCurrentWindow().onCloseRequested(async()=>{
+let insiste=0;
+window.__TAURI__.window.getCurrentWindow().onCloseRequested(async e=>{
+  if(enTravail&&Date.now()-insiste>6000){insiste=Date.now();e.preventDefault();toast('Un travail est en cours. Fermer encore une fois pour l’arrêter et quitter.');return}
   if(enAttente().length)await Promise.race([envoie(),new Promise(r=>setTimeout(r,3000))]);
 });
 
@@ -71,17 +78,35 @@ function panne(e,encore){
 }
 async function init(){
   $('#liste').innerHTML='<div class="rien">Chargement…</div>';
+  rendBiblio();
   try{
     const l=await invoke('liste_prises');
     if(!l.length)throw 'Aucune prise dans video-ia/projets.';
-    $('#sel').innerHTML=l.map(n=>`<option value="${n}">${esc(n.replace('~',' / '))}</option>`).join('');
     const dernier=localStorage.getItem('prise');
-    $('#sel').value=l.includes(dernier)?dernier:l[0];
-    await charge($('#sel').value);
+    await charge(l.some(p=>p.nom===dernier)?dernier:l[0].nom);
     if(enAttente().length)envoie();
   }catch(e){panne(e,init)}
 }
-$('#sel').onchange=()=>{$('#sel').blur();charge($('#sel').value)};
+// Colonne de gauche : les prises (avec leur texte), puis les vidéos à regarder seulement.
+async function rendBiblio(){
+  const [prises,v]=await Promise.all([invoke('liste_prises').catch(()=>[]),invoke('videos')]);
+  const sans=f=>f.replace(/\.[^.]+$/,'');
+  biblio=[
+    ['Prises à monter',prises.map(p=>({id:p.nom,nom:p.titre||p.nom,detail:p.nom.split('~').pop()}))],
+    ['Vidéos en points',v.points.map(f=>({id:'points/'+f,nom:sans(f)}))],
+    ['Écrans OBS',v.ecrans.map(f=>({id:'ecrans/'+f,nom:sans(f)}))],
+    ['Autres montages',v.montages.map(f=>({id:'montages/'+f,nom:f}))]];
+  $('#biblio').innerHTML=biblio.filter(g=>g[1].length).map(([t,l])=>`<h2>${t}</h2>`+l.map(x=>`<button data-v="${esc(x.id)}" aria-current="${x.id===courant}">${esc(x.nom)}${x.detail?`<small>${esc(x.detail)}</small>`:''}</button>`).join('')).join('');
+}
+function marque(id){courant=id;$$('[data-v]').forEach(b=>b.setAttribute('aria-current',b.dataset.v===id))}
+$('#biblio').onclick=e=>{const b=e.target.closest('[data-v]');if(!b)return;b.blur();b.dataset.v.includes('/')?regarde(b.dataset.v):charge(b.dataset.v)};
+function regarde(id){
+  demande++;P=null;actif=-1;marque(id);document.body.classList.add('simple');$('#changes').hidden=true;
+  vb.pause();vb.removeAttribute('src');vb.load();
+  $('#eMontage').hidden=false;$('#eRush').hidden=true;$('#ecrans').classList.remove('deux');$('#eMontage .vide').hidden=true;
+  const [d,n]=id.split('/');vr.src=`${MEDIA}/${d}/${encodeURIComponent(n)}`;
+  $('#titre').textContent=n.replace(/\.[^.]+$/,'');$('#stats').textContent='Vidéo à regarder, sans texte à monter';
+}
 
 // Regroupe les mots en phrases (pause > 0,6 s ou ponctuation) et croise avec les coupes et les segments.
 function analyse({cfg,words,segs}){
@@ -95,7 +120,7 @@ function analyse({cfg,words,segs}){
   });
   phrases.forEach((p,k)=>{
     const n=p.words.filter(w=>w.cut).length,garde=p.words.find(w=>!w.cut),coupe=p.words.find(w=>w.cut);
-    p.etat=n===0?'gardée':n===p.words.length?'coupée':'partielle';
+    p.base=n===0?'gardée':n===p.words.length?'coupée':'partielle';
     p.out=garde?toOut(garde.i):null;
     p.raison=coupe?cuts.find(([a,b])=>coupe.i>=a&&coupe.i<=b)?.[2]||'':'';
     p.illus=(cfg.illus||[]).filter(x=>x.from<=p.b&&x.to>=p.a).map(x=>x.kind+(x.src?' '+x.src.split(/[\\/]/).pop():''));
@@ -106,24 +131,26 @@ function analyse({cfg,words,segs}){
 }
 let demande=0;
 async function charge(n){
-  const moi=++demande;
+  const moi=++demande;marque(n);
   let d;
   try{d=await invoke('lire_prise',{nom:n})}
   catch(e){
     if(moi!==demande)return;
     P=null;for(const v of [vr,vb]){v.removeAttribute('src');v.load()}
-    rendBande();return panne(e,()=>charge(n));
+    document.body.classList.remove('simple');return panne(e,()=>charge(n));
   }
   if(moi!==demande)return;
   P={...d,phrases:analyse(d),notes:applique(d.notes,lit('attente:'+n))};
-  P.dureeMontee=d.segs.length?d.segs.at(-1).outStart+d.segs.at(-1).dur:null;
+  document.body.classList.remove('simple');
+  // Comme build.mjs : un mot trop long s'arrête au silence qu'il contient.
+  for(const w of P.words)if(w.end-w.start>=.6){const s=P.silences.find(([a])=>a>w.start+.15&&a<w.end);if(s)w.end=s[0]}
+  recalcule();metVue(vue);
   localStorage.setItem('prise',n);actif=-1;joue=-1;
-  $('#titre').textContent=d.cfg.titre||'';
+  $('#titre').textContent=d.cfg.titre||n;
   for(const [v,ok,q] of [[vr,P.hasRendu,'rendu'],[vb,P.hasRush,'rush']]){
     if(ok)v.src=`${MEDIA}/prise/${encodeURIComponent(n)}/${q}`;else{v.removeAttribute('src');v.load()}
     v.parentNode.querySelector('.vide').hidden=ok;
   }
-  $('#courante').innerHTML='<div class="tc">Cliquer une phrase, ou utiliser ↑ ↓.</div>';
   $('#liste').scrollTop=0;
   rendTout();
 }
@@ -137,26 +164,99 @@ function compte(){
 function rendTout(){rendFiltres();rendBande();rendListe()}
 function rendFiltres(){
   const c=compte();
-  $('#stats').textContent=`${pluriel(c.toutes,'phrase')}, ${P.dureeMontee!=null?fmt(P.dureeMontee)+' de montage':'pas de montage'}, ${pluriel(c.notées,'note')}`;
+  $('#stats').textContent=`${pluriel(c.toutes,'phrase')}, ${fmt(P.total)+' de montage'}, ${pluriel(c.notées,'note')}`;
   $('#filtres').innerHTML=[['toutes','Toutes'],['gardée','Gardées'],['partielle','Partielles'],['coupée','Coupées'],['notées','Notées']].map(([k,l])=>`<button class="filtre" data-f="${k}" aria-pressed="${filtre===k}">${l} ${c[k]}</button>`).join('');
 }
-// Bande : 4 points = gardée, 2 = partielle, 1 point éteint = coupée. Le point du haut = une note.
-const bornes=()=>[P.phrases[0]?.rush||0,P.phrases.at(-1)?.fin||1];
-function rendBande(){
-  const c=$('#bande canvas'),W=c.clientWidth,H=c.clientHeight,d=devicePixelRatio,g=c.getContext('2d');
-  c.width=W*d;c.height=H*d;g.scale(d,d);if(!P)return;
-  const n=Math.floor(W/7),[t0,t1]=bornes(),pt=(x,r)=>{g.beginPath();g.arc(x,H-4-r*8,2.3,0,7);g.fill()};
-  g.fillStyle='#E8EAF0';
-  for(let i=0;i<n;i++){
-    const t=t0+(i+.5)/n*(t1-t0),k=P.phrases.findIndex(p=>t<p.fin),p=P.phrases[k];if(!p)continue;
-    g.globalAlpha=k===actif?1:p.etat==='coupée'?.25:actif<0?.8:.5;
-    for(let r=0;r<({gardée:4,partielle:2,coupée:1})[p.etat];r++)pt((i+.5)*W/n,r);
+// ---------- Couper par le texte ----------
+// Choix rangé avec les notes, clé « c<premier mot> » : 'coupée' ou 'gardée'. Rien ne change dans la prise avant « Refaire le montage ».
+const choix=p=>P.notes['c'+p.a];
+function recalcule(){
+  const W=P.words;P.garde=new Set();P.plans=[];P.total=0;
+  for(const p of P.phrases){
+    const c=choix(p);p.etat=c||p.base;p.dur=0;
+    for(const w of p.words){if(c)w.cut=c==='coupée';else w.cut=!!(P.cfg.cuts||[]).some(([a,b])=>w.i>=a&&w.i<=b);if(!w.cut)P.garde.add(w.i)}
   }
-  g.globalAlpha=1;
-  for(const p of P.phrases)if(noteDe(p,P.notes))pt(Math.max(3,(p.rush-t0)/(t1-t0)*W),4.5);
-  bougeTete();
+  // Plans joués : mots gardés qui se suivent, coupés au-delà de 0,5 s de silence.
+  let pl=null;
+  for(const i of P.garde){
+    if(pl&&pl.last===i-1&&W[i].start-W[i-1].end<=.5){pl.last=i;pl.e=W[i].end+.1}
+    else{if(pl)pl.e=Math.min(pl.e,W[i].start);pl={first:i,last:i,s:Math.max(0,W[i].start-.1,W[i-1]?Math.min(W[i-1].end,W[i].start):0),e:W[i].end+.1};P.plans.push(pl)}
+  }
+  let k=0;
+  for(const {first,last,s,e} of P.plans)for(let i=first;i<=last;i++){
+    while(P.phrases[k].b<i)k++;
+    P.phrases[k].dur+=(i===last?e:W[i+1].start)-(i===first?s:W[i].start);
+  }
+  for(const p of P.phrases){p.pos=P.total;P.total+=p.dur}
+  const n=P.phrases.filter(choix).length;
+  $('#changes').hidden=!n;
+  $('#changesTexte').textContent=`${pluriel(n,'phrase')} changée${n>1?'s':''}. Le montage fera ${fmt(P.total)}, environ ${Math.ceil(P.total*9.5/60)} min de calcul.`;
 }
-const phraseBande=e=>{const r=$('#bande').getBoundingClientRect(),[t0,t1]=bornes(),t=t0+(e.clientX-r.left)/r.width*(t1-t0);return P.phrases.findIndex(p=>t<p.fin)};
+function metChoix(l){
+  const ch={};for(const [p,v] of l)ch['c'+p.a]=v;
+  applique(P.notes,ch);garde(ch);recalcule();rendTout();
+}
+function bascule(k){
+  const p=P.phrases[k];
+  if(p.etat!=='coupée'&&!choix(p)&&P.phrases.filter(x=>x.etat!=='coupée').length<2){toast('Il faut garder au moins une phrase');return}
+  metChoix([[p,choix(p)?null:p.base==='coupée'?'gardée':'coupée']]);
+}
+$('#toutAnnuler').onclick=()=>metChoix(P.phrases.filter(choix).map(p=>[p,null]));
+$('#ecouter').onclick=()=>{
+  metVue('apercu');
+  const i=P.phrases.findIndex(choix),de=P.phrases[Math.max(0,i-1)],pl=P.plans.find(x=>x.e>de.rush);
+  if(pl){vb.currentTime=Math.max(pl.s,de.rush-.1);vb.play().catch(()=>{})}
+};
+// Aperçu : on lit le rush en sautant ce qui est coupé.
+(function saute(){
+  requestAnimationFrame(saute);
+  if(!P||vue!=='apercu'||vb.paused||vb.seeking)return;
+  const t=vb.currentTime,pl=P.plans.find(x=>t<x.e-.02);
+  if(!pl)vb.pause();else if(t<pl.s-.06)vb.currentTime=pl.s;
+})();
+
+// ---------- Travaux longs ----------
+async function lance(travail){
+  if(enTravail){toast('Un travail est déjà en cours');return}
+  enTravail=true;$('#travailTexte').textContent='Démarrage…';$('#travail').hidden=false;$('#refaire').disabled=true;
+  try{await invoke('lancer_travail',{nom:P.name,travail})}catch(e){finTravail({erreur:clair(e)})}
+}
+async function finTravail(d){
+  enTravail=false;$('#travail').hidden=true;$('#refaire').disabled=false;
+  if(d.erreur){$('#etatTravail').textContent=d.erreur;if(d.erreur==='Arrêté')toast('Travail arrêté');else $('#dlgTravail').showModal();return}
+  await rendBiblio();
+  if(d.quoi==='points'){toast('Vidéo en points prête, dans la colonne de gauche');return}
+  // Les choix sont maintenant dans la nouvelle version : la prise d'origine les oublie.
+  for(const [c,v] of Object.entries(choixEnvoyes))garde({[c]:null},d.nom);
+  if(P?.name===d.nom)await charge(d.resultat);
+  toast('Nouveau montage prêt, dans la colonne de gauche');
+}
+window.__TAURI__.event.listen('travail',({payload:d})=>d.etape?$('#travailTexte').textContent=d.etape:finTravail(d));
+$('#arreter').onclick=()=>invoke('arreter_travail');
+let choixEnvoyes={};
+$('#refaire').onclick=()=>{
+  const cuts=[];
+  P.words.forEach((w,i)=>{
+    if(P.garde.has(i))return;
+    const r=(P.cfg.cuts||[]).find(([a,b])=>i>=a&&i<=b)?.[2]??'Coupé par dooc dans Atelier vidéo',d=cuts.at(-1);
+    if(d&&d[1]===i-1&&d[2]===r)d[1]=i;else cuts.push([i,i,r]);
+  });
+  choixEnvoyes=Object.fromEntries(P.phrases.filter(choix).map(p=>['c'+p.a,choix(p)]));
+  vr.pause();vb.pause();lance({quoi:'montage',cuts});
+};
+function points(){
+  const p=P.phrases[actif];if(!p){toast('Choisir une phrase d’abord');return}
+  const debut=Math.max(0,p.rush-.1),duree=Math.min(20,P.words[p.b].end+.2-debut);
+  toast(`Environ ${Math.max(1,Math.round(duree*15/60))} min de calcul`);
+  lance({quoi:'points',debut,duree});
+}
+
+// Bande : le montage dans l'ordre, un bloc par phrase gardée.
+function rendBande(){
+  $('#blocs').innerHTML=P.phrases.map((p,k)=>p.dur?`<div class="bloc${k===actif?' actif':''}${noteDe(p,P.notes)?' note':''}" data-k="${k}" style="flex-grow:${p.dur.toFixed(2)}"></div>`:'').join('');
+  $('#bandeDuree').textContent=fmt(P.total);legende();bougeTete();
+}
+const legende=(p=P?.phrases[actif])=>$('#bandeTexte').textContent=p?`${p.dur?fmt(p.pos):'Coupée'}  ${p.texte}`:'Le montage dans l’ordre : un bloc = une phrase gardée';
 const visible=(p,N,q)=>{
   if(filtre==='notées'?!noteDe(p,N):filtre!=='toutes'&&p.etat!==filtre)return false;
   return !q||p.texte.toLowerCase().includes(q)||noteDe(p,N).toLowerCase().includes(q);
@@ -168,8 +268,9 @@ function rendListe(){
     if(!visible(p,N,q))return'';
     const raison=p.raison&&p.raison!==raisonPrec?p.raison:'';raisonPrec=p.raison;
     const note=noteDe(p,N),meta=[{coupée:'Coupée',partielle:'En partie coupée'}[p.etat],...p.illus.map(x=>'Illustration : '+x)].filter(Boolean).join(', ');
-    return `<div class="ph${k===actif?' actif':''}" data-k="${k}" id="ph${k}">
-      <div class="tc"><b title="Dans le montage">${p.out==null?'—':fmt(p.out)}</b><small>rush ${fmt(p.rush)}</small></div>
+    return `<div class="ph${k===actif?' actif':''}${choix(p)?' change':''}" data-k="${k}" id="ph${k}">
+      <div class="tc"><b title="Dans le montage">${p.dur?fmt(p.pos):'—'}</b><small>rush ${fmt(p.rush)}</small></div>
+      <button class="coupe" data-k="${k}" tabindex="-1">${choix(p)?'Annuler':p.base==='coupée'?'Remettre':'Couper'}</button>
       <div><div class="txt">${p.words.map(w=>`<span class="w${w.cut?' cut':''}">${esc(w.t)}</span>`).join(' ')}</div>
         ${meta?`<div class="meta">${esc(meta)}</div>`:''}${raison?`<div class="raison">Raison : ${esc(raison)}</div>`:''}</div>
       <div class="note">${note||k===actif?`<textarea placeholder="Note pour cette phrase" data-k="${k}" rows="${Math.min(4,1+(note.match(/\n/g)||[]).length)}">${esc(note)}</textarea>`:`<button class="ajout" data-k="${k}" tabindex="-1">+ Note</button>`}</div>
@@ -177,21 +278,22 @@ function rendListe(){
   $('#liste').innerHTML=html||`<div class="rien">${filtre==='notées'?'Aucune note. Choisir une phrase puis appuyer sur N.':'Aucune phrase ne correspond.'}</div>`;
 }
 
-// Choisir une phrase : surligne, saute dans les deux vidéos.
-const principal=()=>vue==='rush'?vb:vr;
+// Choisir une phrase : place les vidéos dessus. La lecture ne démarre jamais toute seule ; double-clic = lire.
+const principal=()=>P&&(vue==='rush'||vue==='apercu')?vb:vr;
 function choisit(k,{saut=true,defile=true}={}){
   const p=P.phrases[k];if(!p)return;
   actif=k;
   if(saut){
-    vb.currentTime=Math.max(0,p.rush-.2);
+    vb.currentTime=Math.max(0,p.rush-.1);
     if(p.out!=null)vr.currentTime=Math.max(0,p.out-.1);
-    const v=principal();
-    if(v===vr&&p.out==null){vr.pause();toast('Phrase coupée : visible seulement dans le rush')}
-    else{v.play().catch(()=>{});if(vue==='deux')vb.pause()}
   }
-  $('#courante').innerHTML=`<div class="tc"><span>Montage ${p.out==null?'— (coupée)':fmt(p.out)}</span><span>Rush ${fmt(p.rush)}</span><span>Mots ${p.a} à ${p.b}</span></div><p>${esc(p.texte)}</p>`;
   rendListe();rendBande();
   if(defile)$('#ph'+k)?.scrollIntoView({block:'nearest'});
+}
+function lit1(k){
+  const p=P.phrases[k];if(!p)return;
+  if(vue==='apercu'&&!p.dur||principal()===vr&&p.out==null){toast('Phrase coupée : visible seulement dans le rush');return}
+  principal().play().catch(()=>{});
 }
 function voisine(d){
   const vis=$$('.ph').map(e=>+e.dataset.k),i=vis.indexOf(actif);
@@ -210,33 +312,39 @@ function phraseA(t,v){
 }
 function bougeTete(){
   if(!P)return;
-  const v=principal(),k=phraseA(v.currentTime,v),p=P.phrases[k],[t0,t1]=bornes();
-  const t=!p?t0:v===vr?Math.min(p.fin,p.rush+(v.currentTime-p.out)):v.currentTime;
-  $('#tete').style.left=Math.max(0,Math.min(1,(t-t0)/(t1-t0)))*100+'%';
+  const v=principal(),k=phraseA(v.currentTime,v),p=P.phrases[k];
+  let part=0;
+  if(p){
+    const suite=v===vr?P.phrases.slice(k+1).find(x=>x.out!=null)?.out??vr.duration:p.fin,debut=v===vr?p.out:p.rush;
+    part=Math.max(0,Math.min(1,(v.currentTime-debut)/(suite-debut)||0));
+  }
+  $('#tete').style.left=(p?(p.pos+part*p.dur)/P.total*100:0)+'%';
   if(k===joue)return;
   $$('.ph.joue').forEach(e=>e.classList.remove('joue'));joue=k;
   const el=$('#ph'+k);if(!el)return;
   el.classList.add('joue');
   if($('#suivre').checked&&!v.paused&&!$('#liste').matches(':hover')&&document.activeElement?.tagName!=='TEXTAREA')el.scrollIntoView({block:'center',behavior:'smooth'});
 }
-vr.addEventListener('timeupdate',()=>vue!=='rush'&&bougeTete());
-vb.addEventListener('timeupdate',()=>vue==='rush'&&bougeTete());
+for(const v of [vr,vb])v.addEventListener('timeupdate',()=>v===principal()&&bougeTete());
 for(const v of [vr,vb])v.addEventListener('error',()=>v.getAttribute('src')&&toast('Vidéo illisible. Le NAS est-il allumé ?'));
 
 function metVue(v){
   vue=v;localStorage.setItem('vue',v);
-  $('#eMontage').hidden=v==='rush';$('#eRush').hidden=v==='montage';
+  const r=v==='rush'||v==='apercu';
+  $('#eMontage').hidden=r;$('#eRush').hidden=v==='montage';
   $('#ecrans').classList.toggle('deux',v==='deux');
-  if(v==='montage')vb.pause();if(v==='rush')vr.pause();
+  (r?vr:vb).pause();
   rendBoutons();bougeTete();
 }
 
 // Liste : clic, ajout de note, saisie.
 $('#liste').addEventListener('click',e=>{
   if(!P||e.target.tagName==='TEXTAREA')return;
+  const c=e.target.closest('.coupe');if(c){bascule(+c.dataset.k);return}
   const a=e.target.closest('.ajout');if(a){focusNote(+a.dataset.k);return}
-  const d=e.target.closest('.ph');if(d)choisit(+d.dataset.k,{defile:false});
+  const d=e.target.closest('.ph');if(d&&e.detail<2)choisit(+d.dataset.k,{defile:false});
 });
+$('#liste').addEventListener('dblclick',e=>{const d=e.target.closest('.ph');if(P&&d&&!e.target.closest('button,textarea')){getSelection().empty();lit1(+d.dataset.k)}});
 $('#liste').addEventListener('input',e=>{
   if(e.target.tagName!=='TEXTAREA')return;
   metNote(P.phrases[e.target.dataset.k],e.target.value.trim());
@@ -244,8 +352,11 @@ $('#liste').addEventListener('input',e=>{
 });
 $('#filtres').addEventListener('click',e=>{const f=e.target.closest('.filtre');if(P&&f){filtre=f.dataset.f;rendFiltres();rendListe()}});
 $('#cherche').addEventListener('input',()=>P&&rendListe());
-$('#bande').addEventListener('click',e=>P&&choisit(phraseBande(e)));
-$('#bande').addEventListener('mousemove',e=>{const p=P?.phrases[phraseBande(e)];$('#bande').title=p?`${fmt(p.rush)} ${p.texte.slice(0,60)}`:''});
+const blocDe=e=>e.target.closest('.bloc')?.dataset.k;
+$('#blocs').addEventListener('click',e=>{const k=blocDe(e);if(k&&e.detail<2)choisit(+k)});
+$('#blocs').addEventListener('dblclick',e=>{const k=blocDe(e);if(k)lit1(+k)});
+$('#blocs').addEventListener('mouseover',e=>{const k=blocDe(e);if(k)legende(P.phrases[k])});
+$('#blocs').addEventListener('mouseleave',()=>legende());
 
 // ---------- Consignes ----------
 async function copier(){
@@ -322,13 +433,12 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){if(saisie)el.blur();else if($('#tiroir').classList.contains('ouvert'))tiroir(false);return}
   if(saisie)return;
   const saute=d=>()=>{const v=principal();v.currentTime=Math.max(0,v.currentTime+d)};
-  const r={ArrowLeft:saute(-2),ArrowRight:saute(2),'/':()=>$('#cherche').focus(),ArrowDown:'suivante',ArrowUp:'precedente',' ':'lecture',n:'note',c:'copier',b:'banque',f:'filmcraft','?':'aide',1:'montage',2:'rush',3:'deux'}[e.key.length===1?e.key.toLowerCase():e.key];
+  const r={ArrowLeft:saute(-2),ArrowRight:saute(2),'/':()=>$('#cherche').focus(),ArrowDown:'suivante',ArrowUp:'precedente',' ':'lecture',n:'note',x:'couper',c:'copier',b:'banque',f:'filmcraft','?':'aide',1:'montage',2:'rush',3:'deux',4:'apercu'}[e.key.length===1?e.key.toLowerCase():e.key];
   const a=ACTIONS[r];
-  if(!r||!P&&!a?.sansPrise)return;
+  if(!r||!P&&a&&!a.sansPrise)return;
   e.preventDefault();if(el?.tagName==='VIDEO')el.blur();
   a?a.fait():r();
 });
-addEventListener('resize',rendBande);
 addEventListener('contextmenu',e=>{if(!e.target.closest('textarea,input'))e.preventDefault()});
 addEventListener('unhandledrejection',e=>toast(clair(e.reason)));
 metVue(vue);
