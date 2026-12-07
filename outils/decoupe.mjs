@@ -1,0 +1,91 @@
+// Premier découpage d'un rush, sans IA : à partir des mots horodatés (fins déjà recalées sur les silences) et du script s'il existe.
+// decoupe(words, script) → [[premier mot, dernier mot, raison], …]. dooc garde la main : chaque coupe se remet d'un clic.
+const nu = (t) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’]/g, "'").replace(/[^a-z0-9' ]/g, '').trim();
+const CLAP = /^(coupe|coupes|coupee|coupez|couper)$/, ANNONCE = /^(passage|prise|plan|scene)$/, RATE = /^(rate|ratee|rates|mauvaise|poubelle)$/;
+const HESITE = /^(euh+|heu+|hum+|hmm+|mmh*)$/;
+const DOUBLE = new Set("je tu il elle on le la les un une des de du et que qui mais pour dans ca c'est j'ai".split(' '));
+
+// Meilleur alignement local des mots `a` dans `b` : positions de `b` retrouvées.
+function retrouve(a, b) {
+  const L = a.length, C = b.length, s = Array.from({ length: L + 1 }, () => new Int16Array(C + 1));
+  let top = 0, ti = 0, tj = 0;
+  for (let i = 1; i <= L; i++) for (let j = 1; j <= C; j++) {
+    s[i][j] = Math.max(0, s[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 2 : -1), s[i - 1][j] - 1, s[i][j - 1] - 1);
+    if (s[i][j] > top) { top = s[i][j]; ti = i; tj = j; }
+  }
+  const pos = [];
+  for (let i = ti, j = tj; i && j && s[i][j];) {
+    if (s[i][j] === s[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 2 : -1)) { if (a[i - 1] === b[j - 1]) pos.push(j - 1); i--; j--; }
+    else if (s[i][j] === s[i - 1][j] - 1) i--; else j--;
+  }
+  return pos;
+}
+
+export function decoupe(words, script = '') {
+  const W = words.map((w) => nu(w.text)), raison = new Array(words.length).fill('');
+  const coupe = (a, b, r) => { for (let i = a; i <= b; i++) raison[i] ||= r; };
+  const pause = (i) => i <= 0 || i >= words.length ? 9 : words[i].start - words[i - 1].end;
+
+  // 1. « coupé » dit seul, ou après « passage 3 » : le montage s'arrête juste avant. « Raté, coupé » enlève toute la prise.
+  let debut = 0;
+  W.forEach((m, i) => {
+    if (!CLAP.test(m) || pause(i + 1) < 0.35 && !/[.!?]$/.test(words[i].text)) return;
+    let a = i, rate = false;
+    for (let k = i - 1; k >= Math.max(debut, i - 5); k--) if (ANNONCE.test(W[k]) && pause(k) >= 0.15 || RATE.test(W[k])) { a = k; rate ||= RATE.test(W[k]); }
+    if (a === i && pause(i) < 0.2) return; // « le texte que j'ai coupé » : une vraie phrase
+    coupe(a, i, '« Coupé » dit à la fin');
+    if (rate) coupe(debut, a, 'Prise annoncée ratée');
+    debut = i + 1;
+  });
+
+  // 2. Hésitations et petits mots dits deux fois
+  W.forEach((m, i) => {
+    if (HESITE.test(m)) coupe(i, i, 'Hésitation');
+    else if (DOUBLE.has(m) && W[i + 1] === m) coupe(i, i, 'Mot dit deux fois');
+  });
+
+  // 3. Phrases restantes
+  const phrases = [];
+  let p = null;
+  words.forEach((w, i) => {
+    if (raison[i] && !/Hésitation|deux fois/.test(raison[i])) { p = null; return; }
+    if (!p || pause(i) > 0.6 || /[.?!…]$/.test(words[i - 1].text)) phrases.push(p = { a: i, b: i });
+    p.b = i;
+  });
+  for (const x of phrases) x.m = Array.from({ length: x.b - x.a + 1 }, (_, k) => x.a + k).filter((i) => !raison[i] && W[i]).map((i) => W[i]);
+
+  const texte = nu(script.replace(/\s+/g, ' ')).split(' ').filter(Boolean);
+  if (texte.length >= 5) {
+    // Avec le script : on garde, pour chaque endroit du texte, la dernière prise complète.
+    for (const x of phrases) { x.pos = retrouve(x.m, texte); x.hors = x.pos.length < Math.max(1, x.m.length * 0.45); }
+    const vus = [];
+    for (const x of phrases.toReversed()) {
+      if (x.hors) { coupe(x.a, x.b, 'Pas dans le script'); continue; }
+      const commun = (y) => x.pos.filter((q) => y.pos.includes(q)).length;
+      const deja = x.pos.filter((q) => vus.some((y) => !y.out && y.pos.includes(q))).length;
+      if (deja >= x.pos.length * 0.6) { coupe(x.a, x.b, 'Redite plus loin'); continue; }
+      // Une reprise abandonnée en route ne remplace pas la prise complète d'avant.
+      for (const y of vus) if (!y.out && y.pos.length < x.pos.length * 0.7 && commun(y) >= y.pos.length * 0.9) { y.out = true; coupe(y.a, y.b, 'Reprise abandonnée'); }
+      vus.push(x);
+    }
+  } else {
+    // Sans script : une phrase redite dans les 6 suivantes saute, la dernière prise reste.
+    phrases.forEach((x, k) => {
+      if (x.m.length < 3) return;
+      // La reprise peut être dite en plusieurs phrases : on compare à ce qui suit, sur une fois et demie la longueur.
+      for (let j = k + 1; j < Math.min(phrases.length, k + 7); j++) {
+        const suite = phrases.slice(j, j + 5).flatMap((y) => y.m).slice(0, Math.ceil(x.m.length * 1.5));
+        const redit = (y) => {
+          let tete = 0; while (tete < x.m.length && x.m[tete] === y[tete]) tete++;
+          return tete >= Math.max(3, x.m.length * 0.6) || retrouve(x.m, y).length >= Math.max(3, x.m.length * 0.75);
+        };
+        if (redit(phrases[j].m) || redit(suite)) { coupe(x.a, x.b, 'Redite plus loin'); return; }
+      }
+    });
+  }
+
+  if (raison.every(Boolean)) return []; // tout couper n'aide personne
+  const cuts = [];
+  raison.forEach((r, i) => { if (!r) return; const d = cuts.at(-1); if (d && d[1] === i - 1 && d[2] === r) d[1] = i; else cuts.push([i, i, r]); });
+  return cuts;
+}
