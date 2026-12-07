@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod nas;
+mod reglages;
 
 use tauri::Manager;
 
@@ -20,7 +21,9 @@ fn main() {
             nas::lire_prise,
             nas::ecrire_notes,
             nas::banque,
-            nas::ouvrir_dossier
+            nas::ouvrir_dossier,
+            reglages::lire_boutons,
+            reglages::ecrire_boutons
         ])
         .run(tauri::generate_context!())
         .expect("Atelier vidéo n'a pas pu démarrer");

@@ -110,3 +110,18 @@ dialog textarea{display:block;width:100%;height:min(40vh,300px);border:1px solid
 .raccourcis dd{margin:0;color:var(--doux)}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--texte);color:var(--fond);padding:8px 14px;border-radius:var(--r);opacity:0;transition:opacity .15s;pointer-events:none;z-index:9}
 .toast.vu{opacity:1}
+
+/* Mode Modifier */
+.modif [data-b]{outline:1px solid var(--attenue);outline-offset:2px}
+.modif [data-b]:focus-visible{outline:2px solid var(--texte)}
+.modif .cache{opacity:.55;border-style:dashed;outline:none}
+#dlgBouton{margin:auto 24px 24px auto;width:min(560px,92vw)}
+#dlgBouton::backdrop{background:transparent}
+#formBouton{display:grid;grid-template-columns:70px 1fr;gap:12px 14px;align-items:center}
+#formBouton .pied{grid-column:1/-1;margin-top:4px}
+#formBouton input:not([type]),#formBouton select{background:var(--fond);border:1px solid var(--ligne2);border-radius:var(--r);padding:6px 8px;min-width:0}
+#formBouton input[type=checkbox]{justify-self:start;width:18px;height:18px;margin:0}
+.choixes{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.choix,input[type=color]{width:34px;height:34px;display:grid;place-items:center;background:var(--fond);border:1px solid var(--ligne2);border-radius:var(--r);padding:0;color:var(--texte)}
+input[type=color]{padding:3px;cursor:pointer}
+.choix[aria-pressed=true],input.pris{outline:2px solid var(--texte);outline-offset:1px}

@@ -4,7 +4,13 @@
 
 <div class="barre">
   <div class="prise"><select id="sel" aria-label="Prise"></select><small id="titre"></small></div>
-  <div class="droite"><div class="stats" id="stats"></div><div class="zone" data-zone="haut"></div></div>
+  <div class="droite"><div class="stats" id="stats"></div><div class="zone" data-zone="haut"></div><button class="btn nu" id="modifier" title="Changer les boutons">Modifier</button></div>
+</div>
+<div class="bandeau" id="bandeModif" hidden>
+  <span>Double-clic sur un bouton pour le changer. Les boutons en pointillés sont cachés.</span>
+  <button class="btn" id="retour">Remettre comme avant</button>
+  <button class="btn" id="origine">Boutons d’origine</button>
+  <button class="btn plein" id="termine">Terminé</button>
 </div>
 <div class="bandeau" id="alerte" role="status" hidden><span id="alerteTexte"></span></div>
 <div class="bande" id="bande"><canvas></canvas><div class="tete" id="tete"></div></div>
@@ -67,7 +73,21 @@
   <div class="pied"><button class="btn" id="reprendre">Reprendre d’anciennes notes</button><button class="btn" data-ferme>Fermer</button></div>
 </dialog>
 
+<dialog id="dlgBouton">
+  <h2>Changer ce bouton</h2>
+  <form id="formBouton" autocomplete="off">
+    <label for="fNom">Nom</label><input id="fNom" name="nom" maxlength="40" placeholder="Vide : icône seule">
+    <label for="fAction">Action</label><select id="fAction" name="action"></select>
+    <span>Icône</span><div class="choixes" id="icones"></div>
+    <span>Couleur</span><div class="choixes"><div class="choixes" id="couleurs"></div><input type="color" name="libre" aria-label="Autre couleur" title="Autre couleur"></div>
+    <label for="fZone">Place</label><div class="choixes"><select id="fZone" name="zone"></select><button type="button" class="btn" id="gauche">Vers la gauche</button><button type="button" class="btn" id="droite">Vers la droite</button></div>
+    <label for="fVisible">Visible</label><input type="checkbox" id="fVisible" name="visible">
+    <div class="pied"><button type="button" class="btn" data-ferme>Annuler</button><button class="btn plein">Enregistrer</button></div>
+  </form>
+</dialog>
+
 <div class="toast" id="toast" role="status"></div>
 <script src="boutons.js"></script>
 <script src="relecture.js"></script>
+<script src="modifier.js"></script>
 </body></html>
