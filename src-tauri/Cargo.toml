@@ -1,0 +1,19 @@
+[package]
+name = "atelier-video"
+version = "0.1.0"
+description = "Atelier vidéo : relire et retoucher les montages"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# custom-protocol : l'interface (ui/) est embarquée dans l'exe, sans serveur de développement.
+tauri = { version = "2", features = ["custom-protocol"] }
+tauri-plugin-single-instance = "2"
+serde_json = "1"
+
+[profile.release]
+strip = true
+lto = "thin"
+panic = "abort"
