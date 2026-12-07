@@ -10,6 +10,7 @@ const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('vu');clearT
 
 const ACTIONS={
   copier:{nom:'Copier les consignes',touche:'C',fait:()=>copier()},
+  filmcraft:{nom:'Ouvrir dans FilmCraft',touche:'F',fait:()=>filmcraft()},
   banque:{nom:'Ouvrir la banque de clips',touche:'B',sansPrise:true,presse:()=>$('#tiroir').classList.contains('ouvert'),fait:()=>tiroir()},
   montage:{nom:'Voir le montage',touche:'1',sansPrise:true,presse:()=>vue==='montage',fait:()=>metVue('montage')},
   rush:{nom:'Voir le rush',touche:'2',sansPrise:true,presse:()=>vue==='rush',fait:()=>metVue('rush')},
@@ -276,6 +277,26 @@ $('#valideReprise').onclick=()=>{
 };
 $$('[data-ferme]').forEach(x=>x.onclick=()=>x.closest('dialog').close());
 
+// ---------- FilmCraft ----------
+let creation=false;
+async function filmcraft(){
+  if(creation){$('#dlgFilmcraft').showModal();return}
+  const nom=P.name;
+  try{
+    if(await invoke('ouvrir_filmcraft',{nom})){vr.pause();vb.pause();toast('FilmCraft s’ouvre…');return}
+    $('#fcTexte').textContent=`${nom.split('~').pop()} n’a pas encore de projet FilmCraft. Le créer relance le montage sur ce PC : coupes, sous-titres et habillage sont recalculés. Compter plusieurs minutes.`;
+    $('#fcCreer').hidden=false;$('#fcCreer').onclick=()=>cree(nom);
+    $('#dlgFilmcraft').showModal();
+  }catch(e){toast(clair(e))}
+}
+async function cree(nom){
+  creation=true;$('#fcCreer').hidden=true;
+  $('#fcTexte').textContent='Création du projet en cours. Cette fenêtre peut se fermer, l’appli doit rester ouverte.';
+  try{await invoke('creer_filmcraft',{nom});$('#dlgFilmcraft').close();toast('Projet créé, FilmCraft s’ouvre…');await invoke('ouvrir_filmcraft',{nom})}
+  catch(e){$('#fcTexte').textContent=clair(e);if(!$('#dlgFilmcraft').open)$('#dlgFilmcraft').showModal()}
+  finally{creation=false}
+}
+
 // ---------- Tiroir banque / écrans ----------
 function rendGrille(){
   const l=banque?.[res];
@@ -301,7 +322,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){if(saisie)el.blur();else if($('#tiroir').classList.contains('ouvert'))tiroir(false);return}
   if(saisie)return;
   const saute=d=>()=>{const v=principal();v.currentTime=Math.max(0,v.currentTime+d)};
-  const r={ArrowLeft:saute(-2),ArrowRight:saute(2),'/':()=>$('#cherche').focus(),ArrowDown:'suivante',ArrowUp:'precedente',' ':'lecture',n:'note',c:'copier',b:'banque','?':'aide',1:'montage',2:'rush',3:'deux'}[e.key.length===1?e.key.toLowerCase():e.key];
+  const r={ArrowLeft:saute(-2),ArrowRight:saute(2),'/':()=>$('#cherche').focus(),ArrowDown:'suivante',ArrowUp:'precedente',' ':'lecture',n:'note',c:'copier',b:'banque',f:'filmcraft','?':'aide',1:'montage',2:'rush',3:'deux'}[e.key.length===1?e.key.toLowerCase():e.key];
   const a=ACTIONS[r];
   if(!r||!P&&!a?.sansPrise)return;
   e.preventDefault();if(el?.tagName==='VIDEO')el.blur();

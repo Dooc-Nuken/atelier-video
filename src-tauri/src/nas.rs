@@ -19,7 +19,7 @@ pub fn racine() -> PathBuf {
 }
 
 /// Windows attend longtemps un partage éteint : on teste d'abord le port SMB.
-fn joignable() -> Res<()> {
+pub fn joignable() -> Res<()> {
     let r = racine().to_string_lossy().into_owned();
     if let Some(hote) = r.strip_prefix(r"\\").and_then(|s| s.split('\\').next()) {
         let ok = (hote, 445)

@@ -24,6 +24,7 @@ const ZONES={haut:'En haut de la fenêtre',video:'Au-dessus de la vidéo',sous:'
 const bouton=(id,nom,icone,zone,visible=true)=>({id,nom,icone,zone,visible,action:id,couleur:''});
 const ORIGINE=[
   bouton('banque','Banque','grille','haut'),
+  bouton('filmcraft','Ouvrir dans FilmCraft','film','haut'),
   bouton('aide','','question','haut'),
   bouton('copier','Copier les consignes','copier','haut'),
   bouton('montage','Montage','aucune','video'),

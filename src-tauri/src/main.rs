@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod filmcraft;
 mod nas;
 mod reglages;
 
@@ -22,6 +23,8 @@ fn main() {
             nas::ecrire_notes,
             nas::banque,
             nas::ouvrir_dossier,
+            filmcraft::ouvrir_filmcraft,
+            filmcraft::creer_filmcraft,
             reglages::lire_boutons,
             reglages::ecrire_boutons
         ])
