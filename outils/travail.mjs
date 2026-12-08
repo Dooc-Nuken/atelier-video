@@ -54,8 +54,26 @@ function onde(video, debut, duree) {
   const n = 54, pas = Math.max(1, Math.floor(b.length / 2 / n)), l = Array.from({ length: n }, (_, i) => { let m = 0; for (let j = 0; j < pas && (i * pas + j) * 2 + 1 < b.length; j++) m = Math.max(m, Math.abs(b.readInt16LE((i * pas + j) * 2))); return m; });
   return l.map((x) => x / (Math.max(...l) || 1));
 }
+// Photos et clips d'illustration, plein écran avec un fondu, posés sous les sous-titres. Entrées ffmpeg à partir de la n° 2.
+function inserts(plans) {
+  const entrees = [], filtres = [];
+  let fond = '0:v';
+  plans.forEach((p, k) => {
+    const d = p.fin - p.debut, [px, py] = (p.pos || '50% 50%').split(' ').map((v) => Number.isNaN(parseFloat(v)) ? .5 : parseFloat(v) / 100);
+    let vitesse = 1;
+    if (p.kind === 'clip') {
+      // Clip trop court pour le passage : ralenti, deux fois au plus (même règle que illus.mjs).
+      const depart = p.start ?? 0, reste = +spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', p.src], { encoding: 'utf8', windowsHide: true }).stdout - depart;
+      vitesse = Math.max(.5, Math.min(1, reste / d));
+      entrees.push('-ss', String(depart), '-t', (d * vitesse).toFixed(3), '-i', p.src);
+    } else entrees.push('-loop', '1', '-framerate', '30', '-t', d.toFixed(3), '-i', p.src);
+    filtres.push(`[${k + 2}:v]setpts=(PTS-STARTPTS)/${vitesse.toFixed(4)},fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920:(iw-1080)*${px}:(ih-1920)*${py ?? .5},setsar=1,format=yuva420p,fade=in:d=0.2:alpha=1,fade=out:st=${Math.max(0, d - .2).toFixed(3)}:d=0.2:alpha=1,setpts=PTS+${p.debut.toFixed(3)}/TB[i${k}]`, `[${fond}][i${k}]overlay=eof_action=pass[f${k}]`);
+    fond = `f${k}`;
+  });
+  return { entrees, filtre: [...filtres, `[${fond}]ass=titres.ass[v]`].join(';') };
+}
 // video : 30 i/s. bords : images où l'on peut changer de morceau. schemas : [{ debut, fin, modele, texte }] en secondes. visage : son centre, 0 à 1.
-async function enPoints({ video, images, bords, schemas, titres, visage: [vx, vy], tmp, sortie, titre }) {
+async function enPoints({ video, images, bords, schemas, plans = [], titres, visage: [vx, vy], tmp, sortie, titre }) {
   vide(tmp); fs.mkdirSync(tmp, { recursive: true });
   // Morceaux de 8 à 20 s (points.mjs garde tout en mémoire), jamais coupés au milieu d'un schéma sauf plan très long.
   const lim = [0], noms = [];
@@ -79,7 +97,8 @@ async function enPoints({ video, images, bords, schemas, titres, visage: [vx, vy
   }
   fs.writeFileSync(path.join(tmp, 'liste.txt'), lim.map((_, k) => `file 'm${k}.mp4'`).join('\n'));
   fs.writeFileSync(path.join(tmp, 'titres.ass'), ass(titres, noms));
-  await lance('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', 'liste.txt', '-i', video, '-map', '0:v', '-map', '1:a', '-vf', 'ass=titres.ass', '-c:v', 'libx264', '-crf', '23', '-pix_fmt', 'yuv420p', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000', '-c:a', 'aac', '-b:a', '192k', '-t', (images / 30).toFixed(3), '-movflags', '+faststart', 'fini.mp4'], `${titre} : sous-titres et son`, tmp);
+  const { entrees, filtre } = inserts(plans);
+  await lance('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', 'liste.txt', '-i', video, ...entrees, '-filter_complex', filtre, '-map', '[v]', '-map', '1:a', '-c:v', 'libx264', '-crf', '23', '-pix_fmt', 'yuv420p', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000', '-c:a', 'aac', '-b:a', '192k', '-t', (images / 30).toFixed(3), '-movflags', '+faststart', 'fini.mp4'], `${titre} : sous-titres et son`, tmp);
   fs.renameSync(path.join(tmp, 'fini.mp4'), sortie);
   vide(tmp);
 }
@@ -147,7 +166,13 @@ async function montage() {
     const { total, segs } = lireJson(path.join(proj, 'segments.json')), mots = lireJson(path.join(proj, 'transcript.json'));
     const out = (t) => { const s = segs.find((x) => t <= x.srcEnd); return s ? s.outStart + Math.max(0, t - s.srcStart) : total; };
     const schemas = (cfg.schemas || []).filter((s) => !apres.has(s.from) && !apres.has(s.to)).map((s) => ({ ...s, debut: out(mots[s.from].start), fin: Math.min(total - .4, out(mots[s.to].start) + .5) })).filter((s) => s.fin - s.debut > .8);
-    await enPoints({ video: path.join(proj, 'montage.mp4'), images: Math.round(total * 30), bords: segs.slice(1).map((s) => Math.round(s.outStart * 30)), schemas, titres: lireJson(path.join(proj, 'captions.json')), visage: visage(cfg), tmp: path.join(proj, '.points'), sortie: video, titre: tete });
+    // Photos et clips : mêmes instants que build.mjs. Un schéma au même moment passe devant : l'illustration saute.
+    const plans = cfg.illus.filter((x) => x.kind === 'photo' || x.kind === 'clip').map((x) => {
+      const debut = Math.max(0, out(mots[x.from].start) - .1 - (x.debut || 0));
+      return { ...x, src: path.join(proj, x.kind === 'clip' ? `assets/clips/${path.parse(x.clip).name}.mp4` : x.src), debut, fin: Math.min(total, Math.max(debut + .4, out(mots[x.to].end) + .15 + (x.fin || 0))) };
+    }).filter((x) => x.fin - x.debut >= .4 && fs.existsSync(x.src) && !schemas.some((s) => s.debut < x.fin && x.debut < s.fin));
+    plans.forEach((x, k) => { const n = plans[k + 1]; if (n && n.debut - x.fin < .5) x.fin = Math.min(total, n.debut + .3); });
+    await enPoints({ plans, video: path.join(proj, 'montage.mp4'), images: Math.round(total * 30), bords: segs.slice(1).map((s) => Math.round(s.outStart * 30)), schemas, titres: lireJson(path.join(proj, 'captions.json')), visage: visage(cfg), tmp: path.join(proj, '.points'), sortie: video, titre: tete });
   } else {
     const rendu = path.join(proj, 'rendu.mp4'), fini = path.join(proj, '.video.mp4');
     await lance('npx', ['--yes', HF, 'render', proj, '-o', rendu], `${tete} : rendu`);
