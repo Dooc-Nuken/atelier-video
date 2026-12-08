@@ -210,6 +210,17 @@ async function nouveau() {
   T.prise = nom;
   return montage();
 }
+// Volume du rush en LUFS : le plus fort de deux extraits de 15 s. null si rien de mesurable.
+function son() {
+  const entree = T.source.immich ? immich.flux(T.source.immich) : ['-i', T.source.fichier];
+  const duree = +spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', ...entree], { encoding: 'utf8', windowsHide: true, timeout: 20000 }).stdout || 0;
+  if (!duree) return null;
+  const mesures = (duree > 40 ? [0.2, 0.6] : [0]).map((p) => {
+    const r = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-ss', String(duree * p), '-t', duree > 40 ? '15' : '40', ...entree, '-vn', '-af', 'ebur128', '-f', 'null', '-'], { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 1 << 26 });
+    return r.status ? NaN : +r.stderr.match(/Integrated loudness:\s+I:\s+(-?[\d.]+) LUFS/)?.[1];
+  }).filter((x) => !Number.isNaN(x));
+  return mesures.length ? Math.max(...mesures) : null;
+}
 // Style points : un nombre dit à voix haute devient un grand chiffre en points (rien d'inventé, 6 s entre deux).
 function chiffres(mots, cuts) {
   const coupe = (i) => cuts.some(([a, b]) => i >= a && i <= b), l = [];
@@ -223,5 +234,5 @@ function chiffres(mots, cuts) {
   return l;
 }
 
-const QUOI = { montage, points, nouveau, 'immich-liste': immich.liste, 'immich-voir': () => immich.voir(T), 'immich-envoyer': () => immich.envoyer(T) };
+const QUOI = { montage, points, nouveau, son, 'immich-liste': immich.liste, 'immich-voir': () => immich.voir(T), 'immich-envoyer': () => immich.envoyer(T) };
 try { console.log('RESULTAT ' + JSON.stringify(await QUOI[T.quoi]())); } catch (e) { console.log('ERREUR ' + e.message.replace(/\s+/g, ' ').slice(0, 400)); process.exitCode = 1; }

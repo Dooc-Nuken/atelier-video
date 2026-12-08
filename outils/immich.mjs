@@ -46,6 +46,9 @@ export async function liste() {
   })));
 }
 
+// De quoi lire la vidéo à distance avec ffmpeg, sans la copier (version légère d'Immich si elle existe).
+export const flux = (id) => ['-headers', `x-api-key: ${fs.readFileSync(path.join(os.homedir(), '.config/immich/api-key'), 'utf8').trim()}\r\n`, '-i', `${URL_}/api/assets/${id}/video/playback`];
+
 export async function telecharge(id, vers, avance) {
   const { originalFileName } = await api(`/assets/${id}`), r = await brut(`/assets/${id}/original`);
   const total = +r.headers.get('content-length'), f = fs.createWriteStream(vers);

@@ -81,6 +81,12 @@ pub fn choisir_rush() -> Option<String> {
     rfd::FileDialog::new().set_title("Choisir un rush").add_filter("Vidéos", &["mp4", "mov", "mkv", "webm"]).pick_file().map(|f| f.to_string_lossy().into_owned())
 }
 
+/// Volume d'un rush pas encore copié, en LUFS.
+#[tauri::command(async)]
+pub fn son_rush(app: AppHandle, source: Value) -> Result<Value, String> {
+    immich(&app, json!({ "quoi": "son", "source": source }))
+}
+
 /// `nom` : la prise, ou vide pour un nouveau rush.
 #[tauri::command(async)]
 pub fn lancer_travail(app: AppHandle, nom: String, mut travail: Value) -> Result<(), String> {
