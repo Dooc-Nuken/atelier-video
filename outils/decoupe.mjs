@@ -21,6 +21,9 @@ function retrouve(a, b) {
   return pos;
 }
 
+// `y` ne fait que redire la fin de `x` (« 30 secondes de ma voix, 5 minutes de travail. … 5 minutes de travail. »).
+const finSeule = (x, y) => y.m.length >= 3 && y.m.length < x.m.length && y.m.every((m, i) => m === x.m[x.m.length - y.m.length + i]);
+
 export function decoupe(words, script = '') {
   const W = words.map((w) => nu(w.text)), raison = new Array(words.length).fill('');
   const coupe = (a, b, r) => { for (let i = a; i <= b; i++) raison[i] ||= r; };
@@ -62,6 +65,9 @@ export function decoupe(words, script = '') {
     for (const x of phrases.toReversed()) {
       if (x.hors) { coupe(x.a, x.b, 'Pas dans le script'); continue; }
       const commun = (y) => x.pos.filter((q) => y.pos.includes(q)).length;
+      // La fin redite seule ne remplace pas la phrase entière, sauf si le reste est redit aussi.
+      const seules = vus.filter((y) => !y.out && finSeule(x, y));
+      if (x.pos.filter((q) => vus.some((y) => !y.out && !seules.includes(y) && y.pos.includes(q))).length < x.pos.length * 0.3) for (const y of seules) { y.out = true; coupe(y.a, y.b, 'Fin redite seule'); }
       const deja = x.pos.filter((q) => vus.some((y) => !y.out && y.pos.includes(q))).length;
       if (deja >= x.pos.length * 0.6) { coupe(x.a, x.b, 'Redite plus loin'); continue; }
       // Une reprise abandonnée en route ne remplace pas la prise complète d'avant.
@@ -79,9 +85,12 @@ export function decoupe(words, script = '') {
           let tete = 0; while (tete < x.m.length && x.m[tete] === y[tete]) tete++;
           return tete >= Math.max(3, x.m.length * 0.6) || retrouve(x.m, y).length >= Math.max(3, x.m.length * 0.75);
         };
-        if (redit(phrases[j].m) || redit(suite)) { coupe(x.a, x.b, 'Redite plus loin'); return; }
+        if (redit(phrases[j].m) || redit(suite)) { coupe(x.a, x.b, 'Redite plus loin'); x.out = true; return; }
       }
     });
+    // Une fin de phrase redite seule, dans les 3 phrases gardées qui suivent, saute : la phrase entière reste.
+    const gardees = phrases.filter((x) => !x.out && x.m.length);
+    gardees.forEach((y, k) => { if (gardees.slice(Math.max(0, k - 3), k).some((x) => finSeule(x, y))) coupe(y.a, y.b, 'Fin redite seule'); });
   }
 
   if (raison.every(Boolean)) return []; // tout couper n'aide personne
