@@ -2,12 +2,12 @@
 // Choix rangé avec les notes, clé « g » ; préréglages dans %APPDATA%\fr.dooc.ateliervideo\prereglages.json.
 const CURSEURS={
   image:{exposure:['Lumière',-.6,.8,.01,.05],contrast:['Contraste',-.3,.6,.01,.16],temperature:['Chaleur',-1,1,.02,.08],vibrance:['Couleurs',-1,1,.02,.2]},
-  son:{graves:['Enlever les graves',40,200,5,80],piece:['Enlever l’effet pièce',0,10,.5,2.5],clarte:['Voix claire',-3,9,.5,2.5],siffle:['Adoucir les « s »',0,1,.05,.4],souffle:['Enlever le souffle',0,30,1,0]},
+  son:{graves:['Enlever les graves',40,200,5,120],piece:['Enlever l’effet pièce',0,10,.5,2.5],clarte:['Voix claire',-3,9,.5,4],siffle:['Adoucir les « s »',0,1,.05,.4],souffle:['Enlever le souffle',0,30,1,0]},
 };
 const defaut=q=>Object.fromEntries(Object.entries(CURSEURS[q]).map(([k,c])=>[k,c[4]]));
 const FOURNIS={
   image:{Normal:{},Doux:{exposure:.03,contrast:.08,temperature:.04,vibrance:.1},Fort:{exposure:.06,contrast:.26,temperature:.12,vibrance:.3},'Pièce sombre':{exposure:.4,contrast:.1}},
-  son:{Normal:{},'Pièce qui résonne':{graves:100,piece:6,clarte:4},'Micro loin, souffle':{graves:100,piece:4,clarte:4,souffle:14}},
+  son:{Normal:{},'Pièce qui résonne':{graves:140,piece:6,clarte:5},'Micro loin, souffle':{graves:140,piece:4,clarte:5,souffle:14}},
 };
 let miens={image:{},son:{}};
 invoke('lire_prereglages').then(r=>{if(r)miens={image:r.image||{},son:r.son||{}}}).catch(()=>toast('Préréglages illisibles'));
