@@ -11,3 +11,7 @@ Appli Windows (Tauri 2) pour tourner, monter par le texte et retoucher les vidé
 - Boutons et préréglages : `%APPDATA%\fr.dooc.ateliervideo\`. Scripts : dossier `scripts` du NAS.
 - Compiler : `cargo build --release` dans `src-tauri/`, puis copier `target/release/atelier-video.exe` en `Atelier vidéo.exe`. Au premier lancement d'un exe neuf, Avast l'analyse ~15 s et peut fermer puis rouvrir la fenêtre.
 - Essais sans toucher aux vrais fichiers : variables `ATELIER_NAS`, `ATELIER_VIDEO_IA`, et `ATELIER_ESSAI=1` avec `WEBVIEW2_USER_DATA_FOLDER` pour ouvrir une 2e fenêtre.
+
+## Licence
+
+MIT, voir `LICENSE`. L'appli s'appuie sur le dépôt [video-ia](https://github.com/Dooc-Nuken/video-ia) pour le montage.
