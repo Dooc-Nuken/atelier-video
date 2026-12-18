@@ -77,7 +77,7 @@ async function ouvreNouveau(){
   invoke('scripts').catch(()=>[]).then(l=>{scripts=l;$('#nvScript').innerHTML='<option value="">Sans script</option>'+l.map(s=>`<option>${esc(s.nom)}</option>`).join('')});
   try{
     const l=await invoke('immich_liste');
-    $('#nvListe').innerHTML=l.map(v=>`<button type="button" data-id="${esc(v.id)}" data-nom="${esc(v.nom)}" aria-pressed="false"><img src="${v.vignette}" alt="">${esc(new Date(v.date).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))}<small>${fmt((v.duree||0)/1000)}</small></button>`).join('')||'<div class="rien">Aucune vidéo dans Immich.</div>';
+    $('#nvListe').innerHTML=l.map(v=>`<button type="button" data-id="${esc(v.id)}" data-nom="${esc(v.nom)}" aria-pressed="false"><img src="${esc(srcVignette(v.vignette))}" alt="">${esc(new Date(v.date).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))}<small>${fmt((v.duree||0)/1000)}</small></button>`).join('')||'<div class="rien">Aucune vidéo dans Immich.</div>';
   }catch(e){$('#nvListe').innerHTML=`<div class="rien">${esc(clair(e))} Choisir un fichier à la place.</div>`}
 }
 $('#nvListe').onclick=e=>{const b=e.target.closest('[data-id]');if(b)metSource({immich:b.dataset.id},b.dataset.nom)};
