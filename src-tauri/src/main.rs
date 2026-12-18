@@ -25,6 +25,7 @@ fn main() {
             nas::liste_prises,
             nas::lire_prise,
             nas::ecrire_notes,
+            nas::corriger_mot,
             nas::banque,
             nas::videos,
             travail::lancer_travail,

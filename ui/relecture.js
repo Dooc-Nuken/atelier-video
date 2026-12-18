@@ -165,7 +165,7 @@ async function charge(n){
   for(const w of P.words)if(w.end-w.start>=.6){const s=P.silences.find(([a])=>a>w.start+.15&&a<w.end);if(s)w.end=s[0]}
   P.style=P.cfg.style||'face';$('#style').value=P.style;arretA=0;
   recalcule();metVue(vue);if($('#dlgReglages').open)rendReglages();
-  localStorage.setItem('prise',n);actif=-1;joue=-1;
+  localStorage.setItem('prise',n);actif=-1;joue=-1;enCorrection=-1;
   $('#titre').textContent=d.cfg.titre||n;
   for(const [v,ok,q] of [[vr,P.hasRendu,'rendu'],[vb,P.hasRush,'rush']]){
     if(ok)v.src=`${MEDIA}/prise/${encodeURIComponent(n)}/${q}`;else{v.removeAttribute('src');v.load()}
@@ -325,14 +325,42 @@ function rendListe(){
     return `<div class="ph${k===actif?' actif':''}${choix(p)?' change':''}" data-k="${k}" id="ph${k}">
       <div class="tc"><b title="Dans le montage">${p.dur?fmt(p.pos):'—'}</b><small>rush ${fmt(p.rush)}</small></div>
       <button class="coupe" data-k="${k}" tabindex="-1">${choix(p)?'Annuler':p.base==='coupée'?'Remettre':'Couper'}</button>
-      <div><div class="txt">${p.words.map(w=>`<span class="w${w.cut?' cut':''}">${esc(w.t)}</span>`).join(' ')}</div>
+      <div><div class="txt">${p.words.map(w=>w.i===enCorrection?`<input class="fix" data-i="${w.i}" value="${esc(w.t)}" size="${Math.max(4,w.t.length+2)}" aria-label="Corriger le mot">`:`<span class="w${w.cut?' cut':''}" data-i="${w.i}">${esc(w.t)}</span>`).join(' ')}</div>
         ${meta?`<div class="meta">${esc(meta)}</div>`:''}${raison?`<div class="raison">Raison : ${esc(raison)}</div>`:''}${k===actif?panneau(p):''}</div>
       <div class="note">${note||k===actif?`<textarea placeholder="Note pour cette phrase" data-k="${k}" rows="${Math.min(4,1+(note.match(/\n/g)||[]).length)}">${esc(note)}</textarea>`:`<button class="ajout" data-k="${k}" tabindex="-1">+ Note</button>`}</div>
     </div>`}).join('');
   $('#liste').innerHTML=html||`<div class="rien">${filtre==='notées'?'Aucune note. Choisir une phrase puis appuyer sur N.':'Aucune phrase ne correspond.'}</div>`;
 }
 
-// Choisir une phrase : place les vidéos dessus. La lecture ne démarre jamais toute seule ; double-clic = lire.
+// ---------- Corriger un mot ----------
+// Double-clic sur un mot : champ de correction. La correction va tout de suite dans fixes de config.json (NAS et ce PC),
+// le montage suivant la reprend. Vide : le mot disparaît des sous-titres. Le mot entendu : la correction s'efface.
+let enCorrection=-1;
+function ouvreCorrection(i){
+  enCorrection=i;rendListe();
+  const c=$('input.fix');if(c){c.focus();c.select()}
+}
+async function valideCorrection(i,val){
+  if(enCorrection!==i)return;
+  enCorrection=-1;
+  const nom=P.name,entendu=P.words[i].text,t=val.trim();
+  if(t===(P.cfg.fixes?.[i]??entendu)){rendListe();return}
+  let fixes;
+  try{fixes=await invoke('corriger_mot',{nom,index:i,texte:t===entendu?null:t})}
+  catch(e){toast('Correction pas enregistrée. '+clair(e));if(P?.name===nom)rendListe();return}
+  if(P?.name!==nom)return;
+  P.cfg.fixes=fixes;P.phrases=analyse(P);
+  if(actif>=0)actif=P.phrases.findIndex(p=>i>=p.a&&i<=p.b);
+  recalcule();rendTout();
+}
+$('#liste').addEventListener('keydown',e=>{
+  if(!e.target.matches('input.fix'))return;
+  if(e.key==='Enter'){e.preventDefault();e.target.blur()}
+  else if(e.key==='Escape'){e.stopPropagation();enCorrection=-1;rendListe()}
+});
+$('#liste').addEventListener('focusout',e=>{if(e.target.matches('input.fix'))valideCorrection(+e.target.dataset.i,e.target.value)});
+
+// Choisir une phrase : place les vidéos dessus. La lecture ne démarre jamais toute seule ; double-clic = lire (sur un mot : le corriger).
 const principal=()=>P&&(vue==='rush'||vue==='apercu')?vb:vr;
 function choisit(k,{saut=true,defile=true}={}){
   const p=P.phrases[k];if(!p)return;
@@ -393,7 +421,7 @@ function metVue(v){
 
 // Liste : clic, ajout de note, saisie.
 $('#liste').addEventListener('click',e=>{
-  if(!P||e.target.tagName==='TEXTAREA')return;
+  if(!P||e.target.tagName==='TEXTAREA'||e.target.matches('input.fix'))return;
   const r=e.target.closest('[data-r]');if(r){bouge(r.dataset.r,+r.dataset.c,+r.dataset.n);return}
   const ec=e.target.closest('[data-e]');if(ec){raccord(+ec.dataset.e);return}
   if(e.target.closest('.schema')){ouvrePoints();return}
@@ -402,7 +430,11 @@ $('#liste').addEventListener('click',e=>{
   const a=e.target.closest('.ajout');if(a){focusNote(+a.dataset.k);return}
   const d=e.target.closest('.ph');if(d&&e.detail<2)choisit(+d.dataset.k,{defile:false});
 });
-$('#liste').addEventListener('dblclick',e=>{const d=e.target.closest('.ph');if(P&&d&&!e.target.closest('button,textarea,.panneau')){getSelection().empty();lit1(+d.dataset.k)}});
+$('#liste').addEventListener('dblclick',e=>{
+  const d=e.target.closest('.ph');if(!P||!d||e.target.closest('button,textarea,input,.panneau'))return;
+  getSelection().empty();
+  const w=e.target.closest('.w');w?ouvreCorrection(+w.dataset.i):lit1(+d.dataset.k);
+});
 $('#liste').addEventListener('input',e=>{
   if(e.target.tagName!=='TEXTAREA')return;
   metNote(P.phrases[e.target.dataset.k],e.target.value.trim());
