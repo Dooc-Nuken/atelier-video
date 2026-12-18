@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { decoupe } from './decoupe.mjs';
 import { dessinables, schema } from './schemas.mjs';
 import * as immich from './immich.mjs';
+import { CIBLE, niveau, paroles, sousLaVoix } from './musique.mjs';
 
 const T = JSON.parse(fs.readFileSync(0, 'utf8'));
 const etape = (t) => console.log('ETAPE ' + t);
@@ -14,6 +15,10 @@ const HF = 'hyperframes@0.10.4';
 const lireJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 const ecrireJson = (f, v) => fs.writeFileSync(f, JSON.stringify(v, null, 2));
 const vide = (d) => fs.rmSync(d, { recursive: true, force: true });
+const LOUD = 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000';
+// Son final : la voix seule, ou la voix avec une musique de la banque (fond = { fichier, paroles, total, gainDb }, voir musique.mjs).
+const entreeMusique = (fond) => fond ? ['-stream_loop', '-1', '-i', fond.fichier] : [];
+const sonFinal = (voix, n, fond) => fond ? ['-filter_complex', `${sousLaVoix({ voix, musique: `${n}:a`, ...fond })},${LOUD}[son]`, '-map', '[son]'] : ['-map', voix, '-af', LOUD];
 
 // Lance une commande, remonte son pourcentage, garde la fin du journal pour l'erreur.
 const lance = (cmd, args, titre, cwd = T.depot) => new Promise((ok, ko) => {
@@ -55,7 +60,7 @@ function onde(video, debut, duree) {
   return l.map((x) => x / (Math.max(...l) || 1));
 }
 // video : 30 i/s. bords : images où l'on peut changer de morceau. schemas : [{ debut, fin, modele, texte }] en secondes. visage : son centre, 0 à 1.
-async function enPoints({ video, images, bords, schemas, titres, visage: [vx, vy], tmp, sortie, titre }) {
+async function enPoints({ video, images, bords, schemas, titres, visage: [vx, vy], tmp, sortie, titre, fond }) {
   vide(tmp); fs.mkdirSync(tmp, { recursive: true });
   // Morceaux de 8 à 20 s (points.mjs garde tout en mémoire), jamais coupés au milieu d'un schéma sauf plan très long.
   const lim = [0], noms = [];
@@ -79,7 +84,7 @@ async function enPoints({ video, images, bords, schemas, titres, visage: [vx, vy
   }
   fs.writeFileSync(path.join(tmp, 'liste.txt'), lim.map((_, k) => `file 'm${k}.mp4'`).join('\n'));
   fs.writeFileSync(path.join(tmp, 'titres.ass'), ass(titres, noms));
-  await lance('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', 'liste.txt', '-i', video, '-map', '0:v', '-map', '1:a', '-vf', 'ass=titres.ass', '-c:v', 'libx264', '-crf', '23', '-pix_fmt', 'yuv420p', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000', '-c:a', 'aac', '-b:a', '192k', '-t', (images / 30).toFixed(3), '-movflags', '+faststart', 'fini.mp4'], `${titre} : sous-titres et son`, tmp);
+  await lance('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', 'liste.txt', '-i', video, ...entreeMusique(fond), '-map', '0:v', ...sonFinal('1:a', 2, fond), '-vf', 'ass=titres.ass', '-c:v', 'libx264', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-t', (images / 30).toFixed(3), '-movflags', '+faststart', 'fini.mp4'], `${titre} : sous-titres et son`, tmp);
   fs.renameSync(path.join(tmp, 'fini.mp4'), sortie);
   vide(tmp);
 }
@@ -109,7 +114,7 @@ const publie = (dst, nom) => {
   fs.copyFileSync(path.join(dst, 'config.json'), path.join(pn, 'config.json'));
 };
 
-// T.cuts, T.rognes, T.illus ({ premier mot: [debut, fin] }), T.schemas, T.style, T.image, T.son : choix faits dans l'appli.
+// T.cuts, T.rognes, T.illus ({ premier mot: [debut, fin] }), T.schemas, T.style, T.image, T.son, T.musique (fichier de banque/musique, '' : aucune) : choix faits dans l'appli.
 async function montage() {
   const serie = path.join(T.depot, T.serie), src = path.join(serie, T.prise);
   // Un montage interrompu laisse « .en-cours » : on enlève ce reste.
@@ -139,19 +144,24 @@ async function montage() {
   cfg.illus = (cfg.illus || []).filter((x) => { for (let i = x.from; i <= x.to; i++) if (apres.has(i) && !avant.has(i)) return false; return true; });
   for (const x of cfg.illus) if (T.illus?.[x.from]) [x.debut, x.fin] = T.illus[x.from];
   for (const k of ['cuts', 'rognes', 'schemas', 'style', 'image', 'son']) if (T[k]) cfg[k] = T[k];
+  if (T.musique !== undefined) cfg.musique = T.musique || undefined;
+  const fichierMusique = cfg.musique && path.join(T.nas, 'banque', 'musique', path.basename(cfg.musique));
+  if (fichierMusique && !fs.existsSync(fichierMusique)) throw new Error(`Musique introuvable dans la banque : ${cfg.musique}`);
   ecrireJson(path.join(dst, 'config.json'), cfg);
 
   await lance('node', [path.join(outils, 'build.mjs'), dst, '--no-filmcraft'], `${tete} : coupes et voix`);
   const video = path.join(dst, 'livrable', 'video.mp4');
+  const { total, segs } = lireJson(path.join(proj, 'segments.json')), mots = lireJson(path.join(proj, 'transcript.json'));
+  if (fichierMusique) etape(`${tete} : musique`);
+  const fond = fichierMusique && { fichier: fichierMusique, paroles: paroles(mots, apres, segs, total), total, gainDb: CIBLE - niveau(fichierMusique) };
   if (cfg.style === 'points') {
-    const { total, segs } = lireJson(path.join(proj, 'segments.json')), mots = lireJson(path.join(proj, 'transcript.json'));
     const out = (t) => { const s = segs.find((x) => t <= x.srcEnd); return s ? s.outStart + Math.max(0, t - s.srcStart) : total; };
     const schemas = (cfg.schemas || []).filter((s) => !apres.has(s.from) && !apres.has(s.to)).map((s) => ({ ...s, debut: out(mots[s.from].start), fin: Math.min(total - .4, out(mots[s.to].start) + .5) })).filter((s) => s.fin - s.debut > .8);
-    await enPoints({ video: path.join(proj, 'montage.mp4'), images: Math.round(total * 30), bords: segs.slice(1).map((s) => Math.round(s.outStart * 30)), schemas, titres: lireJson(path.join(proj, 'captions.json')), visage: visage(cfg), tmp: path.join(proj, '.points'), sortie: video, titre: tete });
+    await enPoints({ video: path.join(proj, 'montage.mp4'), images: Math.round(total * 30), bords: segs.slice(1).map((s) => Math.round(s.outStart * 30)), schemas, titres: lireJson(path.join(proj, 'captions.json')), visage: visage(cfg), tmp: path.join(proj, '.points'), sortie: video, titre: tete, fond });
   } else {
     const rendu = path.join(proj, 'rendu.mp4'), fini = path.join(proj, '.video.mp4');
     await lance('npx', ['--yes', HF, 'render', proj, '-o', rendu], `${tete} : rendu`);
-    await lance('ffmpeg', ['-v', 'error', '-y', '-i', rendu, '-c:v', 'copy', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', fini], `${tete} : son`);
+    await lance('ffmpeg', ['-v', 'error', '-y', '-i', rendu, ...entreeMusique(fond), '-map', '0:v', ...sonFinal('0:a', 1, fond), '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', fini], `${tete} : son`);
     fs.renameSync(fini, video);
   }
   etape(`${tete} : envoi sur le NAS`);
