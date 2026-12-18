@@ -145,6 +145,41 @@ pub fn ecrire_notes(nom: String, changements: Map<String, Value>) -> Res<()> {
     ecrire_json(&dossier(&nom)?.join(NOTES), &json!({ "prise": nom, "cle": "index du premier mot de la phrase", "notes": notes }))
 }
 
+/// Pose `fixes[index]` dans chaque config.json et rend les corrections du premier. `None` : retour au mot entendu.
+fn corrige(fichiers: &[PathBuf], index: usize, texte: Option<&str>) -> Res<Value> {
+    let mut fixes = Value::Null;
+    for f in fichiers {
+        let mut cfg = lire_json(f)?;
+        let obj = cfg.as_object_mut().ok_or_else(|| format!("{} illisible", f.display()))?;
+        let liste = obj.entry("fixes").or_insert_with(|| json!({}));
+        if !liste.is_object() {
+            *liste = json!({});
+        }
+        let liste = liste.as_object_mut().unwrap();
+        match texte {
+            Some(t) => liste.insert(index.to_string(), json!(t)),
+            None => liste.remove(&index.to_string()),
+        };
+        if fixes.is_null() {
+            fixes = Value::Object(liste.clone());
+        }
+        ecrire_json(f, &cfg)?;
+    }
+    Ok(fixes)
+}
+
+/// Correction d'un mot des sous-titres : config.json du NAS, et la copie de ce PC (celle que lit le montage) si elle existe.
+#[tauri::command(async)]
+pub fn corriger_mot(nom: String, index: usize, texte: Option<String>) -> Res<Value> {
+    joignable()?;
+    let mut fichiers = vec![dossier(&nom)?.join("config.json")];
+    let local = filmcraft::locale(&nom)?.join("config.json");
+    if local.is_file() {
+        fichiers.push(local);
+    }
+    corrige(&fichiers, index, texte.as_deref())
+}
+
 fn liste(d: PathBuf) -> Option<Vec<String>> {
     let mut l: Vec<String> = fs::read_dir(d).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|f| mime(f).is_some()).collect();
     l.sort();
@@ -305,5 +340,41 @@ mod tests {
             assert!(decoupe(n).is_err(), "{n}");
         }
         assert!(chemin_media("/clips/..%5Csecret.png").is_err());
+    }
+
+    fn essai(nom: &str, cfg: &Value) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("atelier-essai-{nom}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        ecrire_json(&d.join("config.json"), cfg).unwrap();
+        d
+    }
+
+    #[test]
+    fn correction_dans_config() {
+        let nas = essai("nas", &json!({ "rush": "rush.mp4", "fixes": { "2": "Dooc" } }));
+        let pc = essai("pc", &json!({ "rush": "rush.mp4", "fixes": {}, "cuts": [[0, 1, "raté"]] }));
+        let fichiers = [nas.join("config.json"), pc.join("config.json")];
+
+        let fixes = corrige(&fichiers, 7, Some("Tauri")).unwrap();
+        assert_eq!(fixes, json!({ "2": "Dooc", "7": "Tauri" }));
+        assert_eq!(lire_json(&fichiers[0]).unwrap()["fixes"]["7"], "Tauri");
+        // La copie du PC, celle que lit le montage, reçoit la même correction sans rien perdre d'autre.
+        let local = lire_json(&fichiers[1]).unwrap();
+        assert_eq!(local["fixes"]["7"], "Tauri");
+        assert_eq!(local["cuts"], json!([[0, 1, "raté"]]));
+
+        // Texte vide : build.mjs retire le mot des sous-titres. Rien : retour au mot entendu.
+        corrige(&fichiers, 7, Some("")).unwrap();
+        assert_eq!(lire_json(&fichiers[1]).unwrap()["fixes"]["7"], "");
+        assert_eq!(corrige(&fichiers, 7, None).unwrap(), json!({ "2": "Dooc" }));
+        let _ = (fs::remove_dir_all(nas), fs::remove_dir_all(pc));
+    }
+
+    #[test]
+    fn correction_sans_fixes() {
+        let d = essai("sans", &json!({ "rush": "rush.mp4" }));
+        assert_eq!(corrige(&[d.join("config.json")], 0, Some("Salut")).unwrap(), json!({ "0": "Salut" }));
+        let _ = fs::remove_dir_all(d);
     }
 }
