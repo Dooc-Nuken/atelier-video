@@ -151,6 +151,14 @@ fn liste(d: PathBuf) -> Option<Vec<String>> {
     Some(l)
 }
 
+/// Musiques de fond : banque/musique, fichiers son seulement.
+fn musiques(d: PathBuf) -> Option<Vec<String>> {
+    let son = |f: &str| !f.starts_with('.') && f.rsplit_once('.').is_some_and(|(_, e)| ["mp3", "wav", "m4a", "aac", "flac", "ogg", "opus"].contains(&e.to_lowercase().as_str()));
+    let mut l: Vec<String> = fs::read_dir(d).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|f| son(f)).collect();
+    l.sort();
+    Some(l)
+}
+
 fn dossier_points() -> PathBuf {
     filmcraft::depot().join("test-pitch").join("essais").join("points")
 }
@@ -177,7 +185,7 @@ pub fn videos() -> Value {
 #[tauri::command(async)]
 pub fn banque() -> Res<Value> {
     joignable()?;
-    Ok(json!({ "clips": liste(racine().join("banque").join("clips")), "ecrans": liste(racine().join("ecrans")) }))
+    Ok(json!({ "clips": liste(racine().join("banque").join("clips")), "ecrans": liste(racine().join("ecrans")), "musique": musiques(racine().join("banque").join("musique")) }))
 }
 
 /// Fichier d'une vidéo de la colonne de gauche : « série~prise » (montage, sinon rush) ou « dossier/fichier ».
@@ -305,5 +313,17 @@ mod tests {
             assert!(decoupe(n).is_err(), "{n}");
         }
         assert!(chemin_media("/clips/..%5Csecret.png").is_err());
+    }
+
+    #[test]
+    fn musiques_de_la_banque() {
+        let d = std::env::temp_dir().join(format!("atelier-musique-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        for f in ["calme.mp3", "Vif.WAV", "clip.mp4", ".cache.mp3", "notes.txt", "piano.m4a"] {
+            fs::write(d.join(f), "").unwrap();
+        }
+        assert_eq!(musiques(d.clone()), Some(vec!["Vif.WAV".to_string(), "calme.mp3".into(), "piano.m4a".into()]));
+        fs::remove_dir_all(&d).unwrap();
+        assert_eq!(musiques(d), None);
     }
 }

@@ -21,8 +21,16 @@ function rendReglages(){
     $(`#oublier-${q}`).hidden=!(nom in miens[q]);
     for(const k in CURSEURS[q]){const i=$(`#cur-${k}`);i.value=r[q][k];i.nextElementSibling.textContent=CURSEURS[q][k][4]===r[q][k]?'normal':(+r[q][k]).toLocaleString('fr-FR')}
   }
-  appliqueReglages();
+  rendMusique();appliqueReglages();
 }
+// Musique de fond : banque/musique du NAS, clé « m » ('' : aucune). Elle baisse sous la voix au montage (outils/musique.mjs).
+let musiques=null;
+const musiqueDe=()=>'m' in P.notes?P.notes.m:P.cfg.musique||'';
+function rendMusique(){
+  const m=musiqueDe();
+  $('#musique').innerHTML=`<option value="">${musiques?'Aucune':'Chargement…'}</option>`+[...new Set([...musiques||[],...m?[m]:[]])].map(f=>`<option${f===m?' selected':''}>${esc(f)}</option>`).join('');
+}
+$('#musique').onchange=e=>{if(P){metChoix([['m',e.target.value===(P.cfg.musique||'')?null:e.target.value]]);rendMusique()}};
 for(const q of ['image','son'])$(`#curseurs-${q}`).innerHTML=Object.entries(CURSEURS[q]).map(([k,[n,a,b,pas]])=>`<label for="cur-${k}">${n}</label><input type="range" id="cur-${k}" data-q="${q}" data-k="${k}" min="${a}" max="${b}" step="${pas}"><output></output>`).join('');
 function metReglage(q,v){
   const g=P.notes.g?JSON.parse(P.notes.g):{};
@@ -45,6 +53,7 @@ for(const q of ['image','son']){
 function ouvreReglages(){
   if($('#dlgReglages').open){$('#dlgReglages').close();return}
   metVue('apercu');branche();$('#dlgReglages').show();rendReglages();
+  if(!musiques)invoke('banque').then(b=>{musiques=b.musique||[];if(P)rendMusique()}).catch(()=>toast('Musiques inaccessibles. Le NAS est-il allumé ?'));
 }
 $('#dlgReglages').addEventListener('close',()=>rendBoutons());
 
