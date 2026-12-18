@@ -99,6 +99,11 @@ input[type=checkbox]{accent-color:var(--texte)}
 .change .coupe{border-style:dashed;color:var(--texte)}
 .meta{color:var(--doux);font-size:12px;margin-top:3px}
 .panneau{margin-top:8px;font-size:12px;color:var(--doux);display:grid;gap:6px;justify-items:start;cursor:default}
+.prises{margin-top:8px;font-size:12px;color:var(--doux);display:grid;gap:4px;cursor:default}
+.prise{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.prise.choisie span{color:var(--texte)}
+.prises button{border:1px solid var(--ligne2);border-radius:var(--r);background:var(--fond);padding:2px 7px;min-height:26px}
+.prises button[aria-pressed=true]{border-color:var(--texte);color:var(--texte)}
 .rogne{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
 .bord{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
 .bord b{min-width:66px;text-align:center;font-weight:600;color:var(--texte)}
