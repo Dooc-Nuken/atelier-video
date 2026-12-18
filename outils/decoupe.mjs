@@ -1,9 +1,17 @@
 // Premier découpage d'un rush, sans IA : à partir des mots horodatés (fins déjà recalées sur les silences) et du script s'il existe.
 // decoupe(words, script) → [[premier mot, dernier mot, raison], …]. dooc garde la main : chaque coupe se remet d'un clic.
+// prises(words, script, scores) → { cuts, choix } : choix = phrases redites où rien ne décide, [{ prises: [{ a, b, score? }], garde }].
 const nu = (t) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’]/g, "'").replace(/[^a-z0-9' ]/g, '').trim();
 const CLAP = /^(coupe|coupes|coupee|coupez|couper)$/, ANNONCE = /^(passage|prise|plan|scene)$/, RATE = /^(rate|ratee|rates|mauvaise|poubelle)$/;
 const HESITE = /^(euh+|heu+|hum+|hmm+|mmh*)$/;
 const DOUBLE = new Set("je tu il elle on le la les un une des de du et que qui mais pour dans ca c'est j'ai".split(' '));
+export const RAISON_PRISE = 'Autre prise, à choisir'; // même texte que ui/prises.js
+
+// Score d'une prise dans projet/scores.json (video-ia#32) : moyenne des phrases qui commencent dedans, ou null.
+function scoreDe(scores, a, b) {
+  const l = (Array.isArray(scores) ? scores : scores?.phrases || []).filter((s) => { const i = s.from ?? s.premier; return i >= a && i <= b && typeof s.score === 'number'; });
+  return l.length ? +(l.reduce((t, s) => t + s.score, 0) / l.length).toFixed(1) : null;
+}
 
 // Meilleur alignement local des mots `a` dans `b` : positions de `b` retrouvées.
 function retrouve(a, b) {
@@ -21,7 +29,9 @@ function retrouve(a, b) {
   return pos;
 }
 
-export function decoupe(words, script = '') {
+export const decoupe = (words, script = '') => prises(words, script).cuts;
+
+export function prises(words, script = '', scores = null) {
   const W = words.map((w) => nu(w.text)), raison = new Array(words.length).fill('');
   const coupe = (a, b, r) => { for (let i = a; i <= b; i++) raison[i] ||= r; };
   const pause = (i) => i <= 0 || i >= words.length ? 9 : words[i].start - words[i - 1].end;
@@ -37,6 +47,7 @@ export function decoupe(words, script = '') {
     if (rate) coupe(debut, a, 'Prise annoncée ratée');
     debut = i + 1;
   });
+  const tournage = debut > 0, choix = [];
 
   // 2. Hésitations et petits mots dits deux fois
   W.forEach((m, i) => {
@@ -70,22 +81,42 @@ export function decoupe(words, script = '') {
     }
   } else {
     // Sans script : une phrase redite dans les 6 suivantes saute, la dernière prise reste.
+    const reprise = new Map(); // phrase → [première, dernière phrase de sa reprise]
     phrases.forEach((x, k) => {
       if (x.m.length < 3) return;
+      const redit = (y) => {
+        let tete = 0; while (tete < x.m.length && x.m[tete] === y[tete]) tete++;
+        return tete >= Math.max(3, x.m.length * 0.6) || retrouve(x.m, y).length >= Math.max(3, x.m.length * 0.75);
+      };
       // La reprise peut être dite en plusieurs phrases : on compare à ce qui suit, sur une fois et demie la longueur.
       for (let j = k + 1; j < Math.min(phrases.length, k + 7); j++) {
         const suite = phrases.slice(j, j + 5).flatMap((y) => y.m).slice(0, Math.ceil(x.m.length * 1.5));
-        const redit = (y) => {
-          let tete = 0; while (tete < x.m.length && x.m[tete] === y[tete]) tete++;
-          return tete >= Math.max(3, x.m.length * 0.6) || retrouve(x.m, y).length >= Math.max(3, x.m.length * 0.75);
-        };
-        if (redit(phrases[j].m) || redit(suite)) { coupe(x.a, x.b, 'Redite plus loin'); return; }
+        if (!redit(phrases[j].m) && !redit(suite)) continue;
+        let z = j; while (z < Math.min(phrases.length, j + 5) - 1 && !redit(phrases.slice(j, z + 1).flatMap((y) => y.m))) z++;
+        reprise.set(k, [j, z]);
+        return;
       }
     });
+    // En mode tournage, dooc a déjà dit ce qui est raté : la dernière prise suffit.
+    if (tournage) for (const k of reprise.keys()) coupe(phrases[k].a, phrases[k].b, 'Redite plus loin');
+    else {
+      // Sinon il reste un doute : la phrase est « à choisir ». Par défaut le meilleur score s'il y en a un pour chaque prise, ou la dernière.
+      const suivies = new Set([...reprise.values()].map(([j]) => j));
+      for (const k of reprise.keys()) {
+        if (suivies.has(k)) continue;
+        const l = [[phrases[k].a, phrases[k].b]];
+        // Une reprise elle-même redite plus loin ne compte que pour sa première phrase, comme sans choix.
+        for (let c = k; reprise.has(c);) { const [j, z] = reprise.get(c); l.push([phrases[j].a, phrases[reprise.has(j) ? j : z].b]); c = j; }
+        const g = { prises: l.map(([a, b]) => { const sc = scoreDe(scores, a, b); return sc == null ? { a, b } : { a, b, score: sc }; }), garde: l.length - 1 };
+        if (g.prises.every((p) => p.score != null)) g.garde = g.prises.reduce((m, p, i) => p.score > g.prises[m].score ? i : m, g.garde);
+        g.prises.forEach((p, i) => { if (i !== g.garde) coupe(p.a, p.b, RAISON_PRISE); });
+        choix.push(g);
+      }
+    }
   }
 
-  if (raison.every(Boolean)) return []; // tout couper n'aide personne
+  if (raison.every(Boolean)) return { cuts: [], choix: [] }; // tout couper n'aide personne
   const cuts = [];
   raison.forEach((r, i) => { if (!r) return; const d = cuts.at(-1); if (d && d[1] === i - 1 && d[2] === r) d[1] = i; else cuts.push([i, i, r]); });
-  return cuts;
+  return { cuts, choix };
 }

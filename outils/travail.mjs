@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { decoupe } from './decoupe.mjs';
+import { prises } from './decoupe.mjs';
 import { dessinables, schema } from './schemas.mjs';
 import * as immich from './immich.mjs';
 
@@ -109,7 +109,7 @@ const publie = (dst, nom) => {
   fs.copyFileSync(path.join(dst, 'config.json'), path.join(pn, 'config.json'));
 };
 
-// T.cuts, T.rognes, T.illus ({ premier mot: [debut, fin] }), T.schemas, T.style, T.image, T.son : choix faits dans l'appli.
+// T.cuts, T.rognes, T.illus ({ premier mot: [debut, fin] }), T.schemas, T.choix (prise gardée), T.style, T.image, T.son : choix faits dans l'appli.
 async function montage() {
   const serie = path.join(T.depot, T.serie), src = path.join(serie, T.prise);
   // Un montage interrompu laisse « .en-cours » : on enlève ce reste.
@@ -138,7 +138,7 @@ async function montage() {
   const avant = coupes(cfg.cuts), apres = coupes(T.cuts ?? cfg.cuts);
   cfg.illus = (cfg.illus || []).filter((x) => { for (let i = x.from; i <= x.to; i++) if (apres.has(i) && !avant.has(i)) return false; return true; });
   for (const x of cfg.illus) if (T.illus?.[x.from]) [x.debut, x.fin] = T.illus[x.from];
-  for (const k of ['cuts', 'rognes', 'schemas', 'style', 'image', 'son']) if (T[k]) cfg[k] = T[k];
+  for (const k of ['cuts', 'rognes', 'schemas', 'choix', 'style', 'image', 'son']) if (T[k]) cfg[k] = T[k];
   ecrireJson(path.join(dst, 'config.json'), cfg);
 
   await lance('node', [path.join(outils, 'build.mjs'), dst, '--no-filmcraft'], `${tete} : coupes et voix`);
@@ -198,7 +198,9 @@ async function nouveau() {
   await plans(); // écrit silences.json
   const sil = lireJson(path.join(proj, 'silences.json'));
   for (const w of mots) if (w.end - w.start >= .6) { const s = sil.find(([a]) => a > w.start + .15 && a < w.end); if (s) w.end = s[0]; }
-  cfg.cuts = decoupe(mots, T.script);
+  // Score de prise (video-ia#32) s'il a déjà été calculé : il choisit la prise par défaut d'une phrase redite.
+  const scores = fs.existsSync(path.join(proj, 'scores.json')) ? lireJson(path.join(proj, 'scores.json')) : null;
+  ({ cuts: cfg.cuts, choix: cfg.choix } = prises(mots, T.script, scores));
   if (T.style === 'points') cfg.schemas = chiffres(mots, cfg.cuts);
   await plans();
 
