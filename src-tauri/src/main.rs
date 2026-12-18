@@ -51,3 +51,16 @@ fn main() {
             }
         });
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn csp_ferme_base_formulaires_et_objets() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().unwrap();
+        let directives: Vec<&str> = csp.split(';').map(str::trim).collect();
+        for d in ["base-uri 'none'", "form-action 'none'", "object-src 'none'"] {
+            assert!(directives.contains(&d), "CSP sans « {d} » : {csp}");
+        }
+    }
+}
