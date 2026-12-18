@@ -6,7 +6,7 @@ let historique=[], avant=null, ouvert=null;
 // Garde ce qui est valide, et ajoute les boutons apparus dans une version plus récente de l'appli.
 function nettoie(l){
   const ok=(Array.isArray(l)?l:[]).filter(x=>ORIGINE.some(o=>o.id===x?.id)&&ACTIONS[x.action]&&ZONES[x.zone]).map(x=>({
-    id:x.id,nom:String(x.nom??'').slice(0,40),icone:x.icone in ICONES?x.icone:'aucune',zone:x.zone,visible:x.visible!==false,action:x.action,couleur:/^#[0-9a-f]{6}$/i.test(x.couleur)?x.couleur:''}));
+    id:x.id,nom:String(x.nom??'').slice(0,40),icone:x.icone in ICONES?x.icone:'aucune',zone:x.zone,visible:x.visible!==false,action:x.action,couleur:COULEUR.test(x.couleur)?x.couleur:''}));
   ORIGINE.forEach((o,i)=>{if(!ok.some(x=>x.id===o.id))ok.splice(i,0,{...o})});
   return ok;
 }
@@ -65,7 +65,7 @@ function ouvre(id){
 function rendChoix(){
   const x=B.find(x=>x.id===ouvert),libre=x.couleur&&!COULEURS.includes(x.couleur);
   $('#icones').innerHTML=Object.keys(ICONES).map(n=>`<button type="button" class="choix" data-icone="${n}" aria-pressed="${x.icone===n}" aria-label="Icône ${n}" title="${n}">${icone(n)||'—'}</button>`).join('');
-  $('#couleurs').innerHTML=COULEURS.map((c,i)=>`<button type="button" class="choix" data-teinte="${c}" aria-pressed="${x.couleur===c}" aria-label="${c?'Couleur '+i:'Sans couleur'}" style="background:${c||'transparent'}">${c?'':'—'}</button>`).join('');
+  $('#couleurs').innerHTML=COULEURS.map((c,i)=>`<button type="button" class="choix" data-teinte="${esc(c)}" aria-pressed="${x.couleur===c}" aria-label="${c?'Couleur '+i:'Sans couleur'}" style="background:${esc(c)||'transparent'}">${c?'':'—'}</button>`).join('');
   $('#formBouton').libre.classList.toggle('pris',!!libre);
   const voisins=B.filter(y=>y.zone===x.zone),i=voisins.indexOf(x);
   $('#gauche').disabled=i===0;$('#droite').disabled=i===voisins.length-1;
