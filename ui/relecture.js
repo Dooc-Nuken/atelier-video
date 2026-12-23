@@ -189,8 +189,8 @@ function rendFiltres(){
 }
 // ---------- Couper et rogner ----------
 // Choix rangés avec les notes ; rien ne change dans la prise avant « Refaire le montage ». Clés, suivies d'un index de mot :
-// c (phrase 'coupée' ou 'gardée'), r (phrase rognée « début,fin » en images, + = plus long), i (idem pour une illustration), s (schéma en points) ; g : image et son.
-const CHOIX=/^([cris]\d+|g)$/;
+// c (phrase 'coupée' ou 'gardée'), r (phrase rognée « début,fin » en images, + = plus long), i (idem pour une illustration), s (schéma en points) ; g : image et son ; m : musique de fond.
+const CHOIX=/^([cris]\d+|g|m)$/;
 const choix=p=>P.notes['c'+p.a];
 const mots=p=>p.words.filter(w=>!w.cut).map(w=>w.i);
 const im=x=>[Math.round((x?.debut||0)*30),Math.round((x?.fin||0)*30)];
@@ -302,7 +302,7 @@ $('#refaire').onclick=()=>{
     if(!P.notes['s'+p.a])return(P.cfg.schemas||[]).filter(s=>s.from>=p.a&&s.from<=p.b);
     const s=schemaDe(p),m=mots(p);return s&&m.length?[{from:m[0],to:m.at(-1),modele:s.modele,texte:s.texte}]:[];
   });
-  lance({quoi:'montage',cuts,rognes:rognes(),illus,schemas,style:P.style,...(P.notes.g||P.cfg.image||P.cfg.son?reglageDe():{})});
+  lance({quoi:'montage',cuts,rognes:rognes(),illus,schemas,style:P.style,...(P.notes.g||P.cfg.image||P.cfg.son?reglageDe():{}),...('m' in P.notes?{musique:P.notes.m}:{})});
 };
 
 // Bande : le montage dans l'ordre, un bloc par phrase gardée.
