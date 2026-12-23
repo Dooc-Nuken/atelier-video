@@ -94,6 +94,7 @@ input[type=checkbox]{accent-color:var(--texte)}
 .ph .tc b{font-weight:600;font-size:13px}
 .ph small,.raison{color:var(--attenue);font-size:12px}
 .w.cut{color:var(--attenue);text-decoration:line-through}
+.fix{background:var(--fond);border:1px solid var(--texte);border-radius:var(--r);padding:0 4px;outline:none}
 .coupe{border:1px solid var(--ligne2);border-radius:var(--r);background:none;padding:3px 0;color:var(--doux);font-size:13px}
 .coupe:hover{color:var(--texte);border-color:var(--texte)}
 .change .coupe{border-style:dashed;color:var(--texte)}
