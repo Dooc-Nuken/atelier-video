@@ -8,11 +8,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
-const SCRIPTS: [(&str, &str); 4] = [
+const SCRIPTS: [(&str, &str); 5] = [
     ("travail.mjs", include_str!("../../outils/travail.mjs")),
     ("decoupe.mjs", include_str!("../../outils/decoupe.mjs")),
     ("schemas.mjs", include_str!("../../outils/schemas.mjs")),
     ("immich.mjs", include_str!("../../outils/immich.mjs")),
+    ("musique.mjs", include_str!("../../outils/musique.mjs")),
 ];
 /// Numéro du processus en cours.
 static EN_COURS: Mutex<Option<u32>> = Mutex::new(None);
@@ -81,16 +82,62 @@ pub fn choisir_rush() -> Option<String> {
     rfd::FileDialog::new().set_title("Choisir un rush").add_filter("Vidéos", &["mp4", "mov", "mkv", "webm"]).pick_file().map(|f| f.to_string_lossy().into_owned())
 }
 
+/// Lignes de la sortie de Node. Une ligne qui n'est pas en UTF-8 est convertie au mieux au lieu d'arrêter la lecture,
+/// sinon Node finirait bloqué sur un tuyau plein.
+fn lignes(mut sortie: impl BufRead) -> impl Iterator<Item = String> {
+    let mut octets = Vec::new();
+    std::iter::from_fn(move || {
+        octets.clear();
+        match sortie.read_until(b'\n', &mut octets) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => Some(String::from_utf8_lossy(&octets).trim_end_matches(['\r', '\n']).to_owned()),
+        }
+    })
+}
+
+/// Ne laisse passer que les travaux connus. La prise vient de `nom`, jamais de l'interface.
+fn valide(nom: &str, travail: &mut Value) -> Result<(), String> {
+    match travail["quoi"].as_str() {
+        Some("montage" | "points") => {
+            let (serie, prise) = nas::decoupe(nom)?;
+            travail["serie"] = json!(serie);
+            travail["prise"] = json!(prise);
+        }
+        Some("nouveau") if nom.is_empty() => {
+            source(&travail["source"])?;
+            if let Some(t) = travail.as_object_mut() {
+                t.remove("serie");
+                t.remove("prise");
+            }
+        }
+        _ => return Err(format!("Travail inconnu : {}", travail["quoi"])),
+    }
+    Ok(())
+}
+
+/// Un rush d'Immich (identifiant simple) ou une vidéo de ce PC (chemin complet, sans `..`).
+fn source(source: &Value) -> Result<(), String> {
+    let refus = || Err(format!("Rush refusé : {source}"));
+    let Some(s) = source.as_object().filter(|s| s.len() == 1) else { return refus() };
+    if let Some(id) = s.get("immich") {
+        let bon = id.as_str().is_some_and(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+        return if bon { Ok(()) } else { refus() };
+    }
+    let Some(f) = s.get("fichier").and_then(Value::as_str).map(std::path::Path::new) else { return refus() };
+    let video = f.extension().and_then(|e| e.to_str()).is_some_and(|e| ["mp4", "mov", "mkv", "webm"].contains(&e.to_ascii_lowercase().as_str()));
+    let sans_detour = f.components().all(|c| !matches!(c, std::path::Component::ParentDir));
+    if f.is_absolute() && sans_detour && video && f.is_file() { Ok(()) } else { refus() }
+}
+
 /// `nom` : la prise, ou vide pour un nouveau rush.
 #[tauri::command(async)]
 pub fn lancer_travail(app: AppHandle, nom: String, mut travail: Value) -> Result<(), String> {
+    valide(&nom, &mut travail)?;
     if !nom.is_empty() {
-        let (serie, prise) = nas::decoupe(&nom)?;
+        let (_, prise) = nas::decoupe(&nom)?;
         if !filmcraft::locale(&nom)?.join("config.json").is_file() {
             return Err(format!("{prise} n'est pas sur ce PC, seulement sur le NAS."));
         }
-        travail["serie"] = json!(serie);
-        travail["prise"] = json!(prise);
     }
     nas::joignable()?;
     travail["depot"] = json!(filmcraft::depot());
@@ -106,7 +153,7 @@ pub fn lancer_travail(app: AppHandle, nom: String, mut travail: Value) -> Result
     let sortie = enfant.stdout.take().ok_or("Pas de sortie")?;
     std::thread::spawn(move || {
         let mut fin = json!({ "erreur": "Arrêté" });
-        for ligne in BufReader::new(sortie).lines().map_while(Result::ok) {
+        for ligne in lignes(BufReader::new(sortie)) {
             match ligne.split_once(' ') {
                 Some(("ETAPE", t)) => drop(app.emit("travail", json!({ "etape": t }))),
                 Some(("RESULTAT", t)) => fin = json!({ "resultat": serde_json::from_str::<Value>(t).unwrap_or_default(), "quoi": travail["quoi"], "nom": nom }),
@@ -129,5 +176,78 @@ pub fn arreter_travail() {
     let pid = EN_COURS.lock().ok().and_then(|e| *e);
     if let Some(pid) = pid {
         let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).creation_flags(filmcraft::SANS_CONSOLE).output();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn ligne_non_utf8_ne_bloque_pas() {
+        let sortie = b"ETAPE coupe\n\xff\xfe invalide\r\nRESULTAT {\"ok\":1}\n".to_vec();
+        let lues: Vec<String> = lignes(Cursor::new(sortie)).collect();
+        assert_eq!(lues.len(), 3);
+        assert_eq!(lues[0], "ETAPE coupe");
+        assert_eq!(lues[2], "RESULTAT {\"ok\":1}");
+    }
+
+    #[test]
+    fn quoi_inconnu_refuse() {
+        for quoi in [json!("immich-envoyer"), json!("rm"), json!(""), json!(null), json!(3)] {
+            let mut t = json!({ "quoi": quoi });
+            assert!(valide("test-pitch~prise-1", &mut t).is_err(), "{quoi}");
+            let mut t = json!({ "quoi": quoi, "source": { "immich": "abc" } });
+            assert!(valide("", &mut t).is_err(), "{quoi}");
+        }
+    }
+
+    #[test]
+    fn serie_et_prise_viennent_de_decoupe() {
+        for quoi in ["montage", "points"] {
+            let mut t = json!({ "quoi": quoi, "serie": "..", "prise": "../../autre" });
+            valide("test-pitch~prise-173349", &mut t).unwrap();
+            assert_eq!(t["serie"], "test-pitch");
+            assert_eq!(t["prise"], "prise-173349");
+            let mut t = json!({ "quoi": quoi, "serie": "test-pitch", "prise": "prise-1" });
+            assert!(valide("", &mut t).is_err(), "{quoi} sans prise");
+            assert!(valide("..~prise-1", &mut t).is_err(), "{quoi} prise invalide");
+        }
+        let mut t = json!({ "quoi": "nouveau", "source": { "immich": "abc" }, "serie": "..", "prise": ".." });
+        valide("", &mut t).unwrap();
+        assert!(t.get("serie").is_none() && t.get("prise").is_none());
+        assert!(valide("test-pitch~prise-1", &mut t).is_err(), "nouveau sur une prise");
+    }
+
+    #[test]
+    fn source_fichier_controlee() {
+        let dossier = std::env::temp_dir().join(format!("atelier-video-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dossier).unwrap();
+        let video = dossier.join("rush.MP4");
+        let texte = dossier.join("rush.txt");
+        std::fs::write(&video, b"").unwrap();
+        std::fs::write(&texte, b"").unwrap();
+        let nouveau = |source: Value| valide("", &mut json!({ "quoi": "nouveau", "source": source }));
+
+        assert!(nouveau(json!({ "fichier": video })).is_ok());
+        assert!(nouveau(json!({ "immich": "0f8c2a1e-3b4d-4e5f-9a6b-7c8d9e0f1a2b" })).is_ok());
+        for source in [
+            json!({ "fichier": texte }),
+            json!({ "fichier": dossier }),
+            json!({ "fichier": dossier.join("absent.mp4") }),
+            json!({ "fichier": "rush.mp4" }),
+            json!({ "fichier": dossier.join("..").join(dossier.file_name().unwrap()).join("rush.MP4") }),
+            json!({ "fichier": 3 }),
+            json!({ "fichier": video, "immich": "abc" }),
+            json!({ "immich": "../../api/users" }),
+            json!({ "immich": "" }),
+            json!({}),
+            json!("C:/rush.mp4"),
+            json!(null),
+        ] {
+            assert!(nouveau(source.clone()).is_err(), "{source}");
+        }
+        std::fs::remove_dir_all(&dossier).unwrap();
     }
 }

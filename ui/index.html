@@ -148,9 +148,10 @@
     <h3>Son</h3>
     <div class="ligne"><select id="pre-son" aria-label="Préréglage Son"></select><button class="btn" id="oublier-son" hidden>Supprimer ce préréglage</button></div>
     <div class="curseurs" id="curseurs-son"></div>
+    <div class="ligne"><label for="musique">Musique de fond</label><select id="musique"></select></div>
     <div class="ligne"><input id="nom-son" maxlength="40" placeholder="Nom du préréglage" aria-label="Nom du préréglage Son"><button class="btn" id="garder-son">Enregistrer ce réglage</button></div>
   </section>
-  <p>L’aperçu change en direct sur le rush, sauf « Adoucir les s » et « Enlever le souffle », audibles après le montage. Style Points : seul le son compte.</p>
+  <p>L’aperçu change en direct sur le rush, sauf « Adoucir les s », « Enlever le souffle » et la musique, audibles après le montage. La musique baisse toute seule quand tu parles. Style Points : seul le son compte.</p>
   <div class="pied"><button class="btn" data-ferme>Fermer</button></div>
 </dialog>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="etalonnage" color-interpolation-filters="sRGB"><feColorMatrix id="fLumiere" type="matrix"/><feColorMatrix id="fCouleur" type="saturate"/></filter></svg>
@@ -178,6 +179,7 @@
 <script src="plans.js"></script>
 <script src="prises.js"></script>
 <script src="relecture.js"></script>
+<script src="vignette.js"></script>
 <script src="atelier.js"></script>
 <script src="reglages.js"></script>
 <script src="modifier.js"></script>
