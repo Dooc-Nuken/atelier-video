@@ -44,14 +44,16 @@ const ORIGINE=[
 ];
 let B=structuredClone(ORIGINE), modif=false;
 
+// Seule couleur admise : #rrggbb. Le reste ne doit jamais entrer dans le HTML.
+const COULEUR=/^#[0-9a-f]{6}$/i;
 // Texte sombre ou clair selon la couleur du bouton.
 const contraste=c=>{const [r,g,v]=[1,3,5].map(i=>(parseInt(c.slice(i,i+2),16)/255)**2.2);return .2126*r+.7152*g+.0722*v>.18?'#0E0F12':'#FFFFFF'};
 function rendBoutons(){
   const focus=document.activeElement?.dataset?.b;
   for(const z of document.querySelectorAll('[data-zone]'))z.innerHTML=B.filter(x=>x.zone===z.dataset.zone&&(x.visible||modif)).map(x=>{
-    const a=ACTIONS[x.action],nom=x.nom||(ICONES[x.icone]?'':a.nom),presse=a.presse?.();
-    return `<button class="btn${x.visible?'':' cache'}" data-b="${x.id}" title="${esc(a.nom)}${a.touche?` (${a.touche})`:''}" aria-label="${esc(x.nom||a.nom)}"${presse===undefined?'':` aria-pressed="${presse}"`}${x.couleur?` data-couleur style="--c:${x.couleur};--ct:${contraste(x.couleur)}"`:''}>${icone(x.icone)}${esc(nom)}</button>`}).join('');
-  if(focus)document.querySelector(`[data-b="${focus}"]`)?.focus();
+    const a=ACTIONS[x.action],nom=x.nom||(ICONES[x.icone]?'':a.nom),presse=a.presse?.(),c=COULEUR.test(x.couleur)?x.couleur:'';
+    return `<button class="btn${x.visible?'':' cache'}" data-b="${esc(x.id)}" title="${esc(a.nom)}${a.touche?` (${a.touche})`:''}" aria-label="${esc(x.nom||a.nom)}"${presse===undefined?'':` aria-pressed="${presse}"`}${c?` data-couleur style="--c:${esc(c)};--ct:${contraste(c)}"`:''}>${icone(x.icone)}${esc(nom)}</button>`}).join('');
+  if(focus)document.querySelector(`[data-b="${CSS.escape(focus)}"]`)?.focus();
 }
 // Clic simple : l'action part tout de suite. Le 2e clic d'un double-clic ne relance pas une action unique.
 document.addEventListener('click',e=>{

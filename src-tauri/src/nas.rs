@@ -216,16 +216,44 @@ pub fn scripts() -> Res<Vec<Value>> {
     Ok(l.into_iter().map(|(nom, texte)| json!({ "nom": nom, "texte": texte })).collect())
 }
 
-#[tauri::command(async)]
-pub fn ecrire_script(nom: String, texte: String) -> Res<()> {
+static VERROU_SCRIPTS: Mutex<()> = Mutex::new(());
+
+/// Windows réserve ces noms de périphériques, quelle que soit la casse ou l'extension (« nul.txt » = NUL).
+fn reserve_windows(nom: &str) -> bool {
+    let base = nom.split('.').next().unwrap_or(nom).trim_end().to_uppercase();
+    match base.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" => true,
+        b => b.strip_prefix("COM").or_else(|| b.strip_prefix("LPT")).is_some_and(|n| {
+            let mut c = n.chars();
+            matches!((c.next(), c.next()), (Some('0'..='9' | '¹' | '²' | '³'), None))
+        }),
+    }
+}
+
+fn verifier_nom_script(nom: &str) -> Res<()> {
     let interdit = |c: char| c.is_control() || r#"\/:*?"<>|"#.contains(c);
     if nom.trim() != nom || nom.is_empty() || nom.chars().count() > 80 || nom.starts_with('.') || nom.ends_with('.') || nom.contains(interdit) {
         return Err(r#"Nom de script refusé. Éviter \ / : * ? " < > | et le point au début ou à la fin."#.into());
     }
-    joignable()?;
-    let d = racine().join("scripts");
+    if reserve_windows(nom) {
+        return Err(format!("Nom de script refusé : « {nom} » est réservé par Windows (CON, PRN, AUX, NUL, COM1, LPT1…)."));
+    }
+    Ok(())
+}
+
+/// Sous verrou : deux écritures du même script se marcheraient dessus sur le fichier .tmp.
+fn ecrire_script_dans(d: &Path, nom: &str, texte: &str) -> Res<()> {
+    verifier_nom_script(nom)?;
+    let _v = VERROU_SCRIPTS.lock().map_err(|e| e.to_string())?;
     let tmp = d.join(format!("{nom}.tmp"));
-    fs::create_dir_all(&d).and_then(|_| fs::write(&tmp, texte)).and_then(|_| fs::rename(&tmp, d.join(format!("{nom}.txt")))).map_err(|e| e.to_string())
+    fs::create_dir_all(d).and_then(|_| fs::write(&tmp, texte)).and_then(|_| fs::rename(&tmp, d.join(format!("{nom}.txt")))).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn ecrire_script(nom: String, texte: String) -> Res<()> {
+    verifier_nom_script(&nom)?;
+    joignable()?;
+    ecrire_script_dans(&racine().join("scripts"), &nom, &texte)
 }
 
 fn mime(f: &str) -> Option<&'static str> {
@@ -313,6 +341,33 @@ mod tests {
             assert!(decoupe(n).is_err(), "{n}");
         }
         assert!(chemin_media("/clips/..%5Csecret.png").is_err());
+    }
+
+    #[test]
+    fn noms_de_script_reserves() {
+        for n in ["CON", "con", "Prn", "AUX", "NUL", "COM1", "com9", "LPT1", "COM0", "LPT¹", "CONIN$", "CONOUT$", "NUL.brouillon", "con .txt"] {
+            assert!(verifier_nom_script(n).is_err(), "{n}");
+        }
+        for n in ["Console", "NULLE", "COM10", "Mon script", "lpt", "aux champs"] {
+            assert!(verifier_nom_script(n).is_ok(), "{n}");
+        }
+    }
+
+    #[test]
+    fn ecriture_de_script_sous_verrou() {
+        let d = std::env::temp_dir().join(format!("atelier-scripts-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let garde = VERROU_SCRIPTS.lock().unwrap();
+        let fil = {
+            let d = d.clone();
+            std::thread::spawn(move || ecrire_script_dans(&d, "essai", "texte"))
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!d.join("essai.txt").exists(), "écriture faite sans attendre le verrou");
+        drop(garde);
+        fil.join().unwrap().unwrap();
+        assert_eq!(fs::read_to_string(d.join("essai.txt")).unwrap(), "texte");
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
