@@ -2,7 +2,6 @@
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const invoke=window.__TAURI__.core.invoke, MEDIA='http://media.localhost';
 const fmt=t=>{const m=Math.floor(t/60);return m+':'+(t-m*60).toFixed(1).padStart(4,'0')};
-const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pluriel=(n,m)=>`${n} ${m}${n>1?'s':''}`;
 const vr=$('#vr'), vb=$('#vb');
 let P=null, actif=-1, joue=-1, filtre='toutes', vue=localStorage.getItem('vue')||'montage', banque=null, res='clips', biblio=[], courant='', enTravail=false;
@@ -142,6 +141,7 @@ function analyse({cfg,words,segs}){
     p.base=n===0?'gardée':n===p.words.length?'coupée':'partielle';
     p.out=garde?toOut(garde.i):null;
     p.raison=coupe?cuts.find(([a,b])=>coupe.i>=a&&coupe.i<=b)?.[2]||'':'';
+    p.groupe=groupeDe(cfg.choix,p.a)||groupeDe(cfg.choix,p.b); // phrase redite « à choisir », voir prises.js
     p.illus=(cfg.illus||[]).filter(x=>x.from<=p.b&&x.to>=p.a).map(x=>x.kind+(x.src?' '+x.src.split(/[\\/]/).pop():''));
     p.texte=p.words.map(w=>w.t).join(' ');
     p.fin=phrases[k+1]?phrases[k+1].rush:p.rush+2; // fin = début de la suivante
@@ -177,20 +177,20 @@ async function charge(n){
 
 // ---------- Affichage ----------
 function compte(){
-  const c={toutes:P.phrases.length,gardée:0,partielle:0,coupée:0,notées:0};
-  for(const p of P.phrases){c[p.etat]++;if(noteDe(p,P.notes))c.notées++}
+  const c={toutes:P.phrases.length,gardée:0,partielle:0,coupée:0,notées:0,choisir:0};
+  for(const p of P.phrases){c[p.etat]++;if(noteDe(p,P.notes))c.notées++;if(p.groupe)c.choisir++}
   return c;
 }
 function rendTout(){rendFiltres();rendBande();rendListe()}
 function rendFiltres(){
   const c=compte();
   $('#stats').textContent=`${pluriel(c.toutes,'phrase')}, ${fmt(P.total)+' de montage'}, ${pluriel(c.notées,'note')}`;
-  $('#filtres').innerHTML=[['toutes','Toutes'],['gardée','Gardées'],['partielle','Partielles'],['coupée','Coupées'],['notées','Notées']].map(([k,l])=>`<button class="filtre" data-f="${k}" aria-pressed="${filtre===k}">${l} ${c[k]}</button>`).join('');
+  $('#filtres').innerHTML=[['toutes','Toutes'],['gardée','Gardées'],['partielle','Partielles'],['coupée','Coupées'],['notées','Notées'],...c.choisir?[['choisir','À choisir']]:[]].map(([k,l])=>`<button class="filtre" data-f="${k}" aria-pressed="${filtre===k}">${l} ${c[k]}</button>`).join('');
 }
 // ---------- Couper et rogner ----------
 // Choix rangés avec les notes ; rien ne change dans la prise avant « Refaire le montage ». Clés, suivies d'un index de mot :
-// c (phrase 'coupée' ou 'gardée'), r (phrase rognée « début,fin » en images, + = plus long), i (idem pour une illustration), s (schéma en points) ; g : image et son ; m : musique de fond.
-const CHOIX=/^([cris]\d+|g|m)$/;
+// c (phrase 'coupée' ou 'gardée'), r (phrase rognée « début,fin » en images, + = plus long), i (idem pour une illustration), s (schéma en points), p (prise gardée, voir prises.js) ; g : image et son ; m : musique de fond.
+const CHOIX=/^([crisp]\d+|g|m)$/;
 const choix=p=>P.notes['c'+p.a];
 const mots=p=>p.words.filter(w=>!w.cut).map(w=>w.i);
 const im=x=>[Math.round((x?.debut||0)*30),Math.round((x?.fin||0)*30)];
@@ -205,7 +205,8 @@ function recalcule(){
   const W=P.words;P.garde=new Set();P.total=0;
   for(const p of P.phrases){
     const c=choix(p);p.etat=c||p.base;p.dur=0;
-    for(const w of p.words){if(c)w.cut=c==='coupée';else w.cut=!!(P.cfg.cuts||[]).some(([a,b])=>w.i>=a&&w.i<=b);if(!w.cut)P.garde.add(w.i)}
+    for(const w of p.words){if(c)w.cut=c==='coupée';else w.cut=motCoupe(w.i,P.cfg.cuts||[],P.cfg.choix,P.notes);if(!w.cut)P.garde.add(w.i)}
+    if(!c){const n=p.words.filter(w=>w.cut).length;p.etat=n?n===p.words.length?'coupée':'partielle':'gardée'} // une prise choisie change l'état
   }
   P.plans=calcPlans(W,[...P.garde],P.cfg,rognes());
   let k=0;
@@ -249,7 +250,7 @@ const panneau=p=>!p.dur?'':`<div class="panneau">${ligneRogne('Phrase','r'+p.a,t
 function bascule(k){
   const p=P.phrases[k];
   if(p.etat!=='coupée'&&!choix(p)&&P.phrases.filter(x=>x.etat!=='coupée').length<2){toast('Il faut garder au moins une phrase');return}
-  metChoix([['c'+p.a,choix(p)?null:p.base==='coupée'?'gardée':'coupée']]);
+  metChoix([['c'+p.a,choix(p)?null:p.etat==='coupée'?'gardée':'coupée']]);
 }
 $('#toutAnnuler').onclick=()=>{metChoix(Object.keys(P.notes).filter(c=>CHOIX.test(c)).map(c=>[c,null]));if($('#dlgReglages').open)rendReglages()};
 $('#ecouter').onclick=()=>{
@@ -260,6 +261,7 @@ $('#ecouter').onclick=()=>{
 // Aperçu : on lit le rush en sautant ce qui est coupé.
 (function saute(){
   requestAnimationFrame(saute);
+  if(P&&vue==='rush'&&arretA&&!vb.paused&&vb.currentTime>=arretA){arretA=0;vb.pause()} // « Lire » une prise à comparer
   if(!P||vue!=='apercu'||vb.paused||vb.seeking)return;
   const t=vb.currentTime,pl=P.plans.find(x=>t<x.e-.02);
   if(!pl||arretA&&t>=arretA){arretA=0;vb.pause()}else if(t<pl.s-.06)vb.currentTime=pl.s;
@@ -290,19 +292,14 @@ window.__TAURI__.event.listen('travail',({payload:d})=>d.etape?$('#travailTexte'
 $('#arreter').onclick=()=>invoke('arreter_travail');
 let choixEnvoyes=[];
 $('#refaire').onclick=()=>{
-  const cuts=[];
-  P.words.forEach((w,i)=>{
-    if(P.garde.has(i))return;
-    const r=(P.cfg.cuts||[]).find(([a,b])=>i>=a&&i<=b)?.[2]??'Coupé par dooc dans Atelier vidéo',d=cuts.at(-1);
-    if(d&&d[1]===i-1&&d[2]===r)d[1]=i;else cuts.push([i,i,r]);
-  });
+  const cuts=cutsMontage(P.words,P.garde,P.cfg.cuts||[],P.cfg.choix,P.notes);
   choixEnvoyes=Object.keys(P.notes).filter(c=>CHOIX.test(c));
   const illus=Object.fromEntries(choixEnvoyes.filter(c=>c[0]==='i').map(c=>[c.slice(1),rogne(c).map(n=>+(n/30).toFixed(4))]));
   const schemas=P.phrases.flatMap(p=>{
     if(!P.notes['s'+p.a])return(P.cfg.schemas||[]).filter(s=>s.from>=p.a&&s.from<=p.b);
     const s=schemaDe(p),m=mots(p);return s&&m.length?[{from:m[0],to:m.at(-1),modele:s.modele,texte:s.texte}]:[];
   });
-  lance({quoi:'montage',cuts,rognes:rognes(),illus,schemas,style:P.style,...(P.notes.g||P.cfg.image||P.cfg.son?reglageDe():{}),...('m' in P.notes?{musique:P.notes.m}:{})});
+  lance({quoi:'montage',cuts,rognes:rognes(),illus,schemas,style:P.style,...(P.cfg.choix?.length?{choix:choixMontage(P.cfg.choix,P.notes)}:{}),...(P.notes.g||P.cfg.image||P.cfg.son?reglageDe():{}),...('m' in P.notes?{musique:P.notes.m}:{})});
 };
 
 // Bande : le montage dans l'ordre, un bloc par phrase gardée.
@@ -312,7 +309,7 @@ function rendBande(){
 }
 const legende=(p=P?.phrases[actif])=>$('#bandeTexte').textContent=p?`${p.dur?fmt(p.pos):'Coupée'}  ${p.texte}`:'Le montage dans l’ordre : un bloc = une phrase gardée';
 const visible=(p,N,q)=>{
-  if(filtre==='notées'?!noteDe(p,N):filtre!=='toutes'&&p.etat!==filtre)return false;
+  if(filtre==='notées'?!noteDe(p,N):filtre==='choisir'?!p.groupe:filtre!=='toutes'&&p.etat!==filtre)return false;
   return !q||p.texte.toLowerCase().includes(q)||noteDe(p,N).toLowerCase().includes(q);
 };
 function rendListe(){
@@ -320,13 +317,13 @@ function rendListe(){
   let raisonPrec='';
   const html=P.phrases.map((p,k)=>{
     if(!visible(p,N,q))return'';
-    const raison=p.raison&&p.raison!==raisonPrec?p.raison:'';raisonPrec=p.raison;
-    const note=noteDe(p,N),meta=[{coupée:'Coupée',partielle:'En partie coupée'}[p.etat],...p.illus.map(x=>'Illustration : '+x)].filter(Boolean).join(', ');
+    const raison=p.raison&&p.raison!==raisonPrec&&!(p.raison===RAISON_PRISE&&p.etat==='gardée')?p.raison:'';raisonPrec=p.raison;
+    const note=noteDe(p,N),meta=[p.groupe?N[cleChoix(p.groupe)]!=null?'Prise choisie':'À choisir':'',{coupée:'Coupée',partielle:'En partie coupée'}[p.etat],...p.illus.map(x=>'Illustration : '+x)].filter(Boolean).join(', ');
     return `<div class="ph${k===actif?' actif':''}${choix(p)?' change':''}" data-k="${k}" id="ph${k}">
       <div class="tc"><b title="Dans le montage">${p.dur?fmt(p.pos):'—'}</b><small>rush ${fmt(p.rush)}</small></div>
-      <button class="coupe" data-k="${k}" tabindex="-1">${choix(p)?'Annuler':p.base==='coupée'?'Remettre':'Couper'}</button>
+      <button class="coupe" data-k="${k}" tabindex="-1">${choix(p)?'Annuler':p.etat==='coupée'?'Remettre':'Couper'}</button>
       <div><div class="txt">${p.words.map(w=>`<span class="w${w.cut?' cut':''}">${esc(w.t)}</span>`).join(' ')}</div>
-        ${meta?`<div class="meta">${esc(meta)}</div>`:''}${raison?`<div class="raison">Raison : ${esc(raison)}</div>`:''}${k===actif?panneau(p):''}</div>
+        ${meta?`<div class="meta">${esc(meta)}</div>`:''}${raison?`<div class="raison">Raison : ${esc(raison)}</div>`:''}${k===actif?panneau(p)+(p.groupe?htmlPrises(p.groupe,P.words,N):''):''}</div>
       <div class="note">${note||k===actif?`<textarea placeholder="Note pour cette phrase" data-k="${k}" rows="${Math.min(4,1+(note.match(/\n/g)||[]).length)}">${esc(note)}</textarea>`:`<button class="ajout" data-k="${k}" tabindex="-1">+ Note</button>`}</div>
     </div>`}).join('');
   $('#liste').innerHTML=html||`<div class="rien">${filtre==='notées'?'Aucune note. Choisir une phrase puis appuyer sur N.':'Aucune phrase ne correspond.'}</div>`;
@@ -398,11 +395,14 @@ $('#liste').addEventListener('click',e=>{
   const ec=e.target.closest('[data-e]');if(ec){raccord(+ec.dataset.e);return}
   if(e.target.closest('.schema')){ouvrePoints();return}
   if(e.target.closest('.panneau'))return;
+  const l=e.target.closest('[data-lire]');if(l){const [d,f]=l.dataset.lire.split(',').map(Number);metVue('rush');vb.currentTime=d;arretA=f;vb.play().catch(()=>{});return}
+  const g=e.target.closest('[data-prise]');if(g){metChoix(Object.entries(choisitPrise(P.phrases[actif].groupe,+g.dataset.prise)));return}
+  if(e.target.closest('.prises'))return;
   const c=e.target.closest('.coupe');if(c){bascule(+c.dataset.k);return}
   const a=e.target.closest('.ajout');if(a){focusNote(+a.dataset.k);return}
   const d=e.target.closest('.ph');if(d&&e.detail<2)choisit(+d.dataset.k,{defile:false});
 });
-$('#liste').addEventListener('dblclick',e=>{const d=e.target.closest('.ph');if(P&&d&&!e.target.closest('button,textarea,.panneau')){getSelection().empty();lit1(+d.dataset.k)}});
+$('#liste').addEventListener('dblclick',e=>{const d=e.target.closest('.ph');if(P&&d&&!e.target.closest('button,textarea,.panneau,.prises')){getSelection().empty();lit1(+d.dataset.k)}});
 $('#liste').addEventListener('input',e=>{
   if(e.target.tagName!=='TEXTAREA')return;
   metNote(P.phrases[e.target.dataset.k],e.target.value.trim());
