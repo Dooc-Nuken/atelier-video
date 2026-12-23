@@ -81,6 +81,19 @@ pub fn choisir_rush() -> Option<String> {
     rfd::FileDialog::new().set_title("Choisir un rush").add_filter("Vidéos", &["mp4", "mov", "mkv", "webm"]).pick_file().map(|f| f.to_string_lossy().into_owned())
 }
 
+/// Lignes de la sortie de Node. Une ligne qui n'est pas en UTF-8 est convertie au mieux au lieu d'arrêter la lecture,
+/// sinon Node finirait bloqué sur un tuyau plein.
+fn lignes(mut sortie: impl BufRead) -> impl Iterator<Item = String> {
+    let mut octets = Vec::new();
+    std::iter::from_fn(move || {
+        octets.clear();
+        match sortie.read_until(b'\n', &mut octets) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => Some(String::from_utf8_lossy(&octets).trim_end_matches(['\r', '\n']).to_owned()),
+        }
+    })
+}
+
 /// `nom` : la prise, ou vide pour un nouveau rush.
 #[tauri::command(async)]
 pub fn lancer_travail(app: AppHandle, nom: String, mut travail: Value) -> Result<(), String> {
@@ -106,7 +119,7 @@ pub fn lancer_travail(app: AppHandle, nom: String, mut travail: Value) -> Result
     let sortie = enfant.stdout.take().ok_or("Pas de sortie")?;
     std::thread::spawn(move || {
         let mut fin = json!({ "erreur": "Arrêté" });
-        for ligne in BufReader::new(sortie).lines().map_while(Result::ok) {
+        for ligne in lignes(BufReader::new(sortie)) {
             match ligne.split_once(' ') {
                 Some(("ETAPE", t)) => drop(app.emit("travail", json!({ "etape": t }))),
                 Some(("RESULTAT", t)) => fin = json!({ "resultat": serde_json::from_str::<Value>(t).unwrap_or_default(), "quoi": travail["quoi"], "nom": nom }),
@@ -129,5 +142,20 @@ pub fn arreter_travail() {
     let pid = EN_COURS.lock().ok().and_then(|e| *e);
     if let Some(pid) = pid {
         let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).creation_flags(filmcraft::SANS_CONSOLE).output();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn ligne_non_utf8_ne_bloque_pas() {
+        let sortie = b"ETAPE coupe\n\xff\xfe invalide\r\nRESULTAT {\"ok\":1}\n".to_vec();
+        let lues: Vec<String> = lignes(Cursor::new(sortie)).collect();
+        assert_eq!(lues.len(), 3);
+        assert_eq!(lues[0], "ETAPE coupe");
+        assert_eq!(lues[2], "RESULTAT {\"ok\":1}");
     }
 }
