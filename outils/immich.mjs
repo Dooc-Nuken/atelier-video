@@ -3,7 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 const URL_ = process.env.IMMICH_URL || 'http://192.168.1.111:2283', ALBUM = 'Montages finis';
 // Lue à la première requête seulement (travail.mjs importe ce module même sans Immich), puis gardée.
@@ -50,12 +51,10 @@ export async function liste() {
 
 export async function telecharge(id, vers, avance) {
   const { originalFileName } = await api(`/assets/${id}`), r = await brut(`/assets/${id}/original`);
-  const total = +r.headers.get('content-length'), f = fs.createWriteStream(vers);
+  const total = +r.headers.get('content-length');
   let lu = 0, vu = -1;
-  for await (const b of Readable.fromWeb(r.body)) {
-    if (!f.write(b)) await new Promise((ok) => f.once('drain', ok));
-    lu += b.length; const pc = total ? Math.floor(lu / total * 100) : 0; if (pc !== vu) avance(vu = pc);
-  }
-  await new Promise((ok, ko) => { f.on('error', ko); f.end(ok); });
+  // pipeline remonte toute erreur : disque plein, fichier verrouillé, téléchargement coupé.
+  const suivi = new Transform({ transform(b, _, suite) { lu += b.length; const pc = total ? Math.floor(lu / total * 100) : 0; if (pc !== vu) avance(vu = pc); suite(null, b); } });
+  await pipeline(Readable.fromWeb(r.body), suivi, fs.createWriteStream(vers));
   return originalFileName;
 }
