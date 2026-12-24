@@ -9,7 +9,7 @@ import * as immich from './immich.mjs';
 import { CIBLE, niveau, paroles, sousLaVoix } from './musique.mjs';
 import { inserts, plansIllus, recale, sources } from './inserts.mjs';
 import { volume } from './son.mjs';
-import { aReprendre, copie, ecrisMarque, lisMarque, nettoie, publieRush, publieTexte } from './publication.mjs';
+import { aReprendre, copie, ecrisMarque, empreinte, lisMarque, nettoie, publieRush, publieTexte } from './publication.mjs';
 
 const T = JSON.parse(fs.readFileSync(0, 'utf8'));
 const etape = (t) => console.log('ETAPE ' + t);
@@ -186,11 +186,11 @@ async function nouveau() {
   let nom = reprise ?? base; for (let n = 2; !reprise && (fs.existsSync(path.join(serie, nom)) || fs.existsSync(path.join(projNas, nom))); n++) nom = `${base}-${n}`;
   const dst = path.join(serie, nom), proj = path.join(dst, 'projet');
   fs.mkdirSync(proj, { recursive: true });
-  const demande = { source: T.source, titre: T.titre, style: T.style, script: T.script || '' }, avant = lisMarque(dst);
+  const rush = path.join(proj, 'rush.mp4');
+  const demande = { source: T.source, empreinte: empreinte(T.source), titre: T.titre, style: T.style, script: T.script || '' }, avant = lisMarque(dst);
   // Tout était prêt, seul l'envoi a manqué : on ne refait que l'envoi.
-  if (!avant.pret || avant.style !== demande.style || avant.script !== demande.script) {
+  if (!avant.pret || avant.style !== demande.style || avant.script !== demande.script || !fs.existsSync(rush)) {
     ecrisMarque(dst, demande);
-    const rush = path.join(proj, 'rush.mp4');
     if (!fs.existsSync(rush)) await prendRush(dst, rush);
     await prepare(dst, rush);
     ecrisMarque(dst, { ...demande, pret: true });

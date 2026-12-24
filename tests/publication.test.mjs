@@ -64,6 +64,12 @@ test('une autre prise du même nom sur le NAS n’est jamais écrasée', essai((
   assert.equal(lis(path.join(d, 'nas', 'projet', 'rush.mp4')), 'un autre rush');
 }));
 
+test('rush absent du PC : rien n’est publié', essai((d) => {
+  prise(path.join(d, 'pc')); fs.rmSync(path.join(d, 'pc', 'projet', 'rush.mp4'));
+  assert.throws(() => publieRush(path.join(d, 'pc'), path.join(d, 'nas')), /pas sur ce PC/);
+  assert.ok(!fs.existsSync(path.join(d, 'nas')));
+}));
+
 test('nettoyage : un rush absent du NAS, ou d’une autre taille, n’est pas supprimé', essai((d) => {
   const pc = path.join(d, 'pc'), nas = path.join(d, 'nas');
   for (const n of ['prise-absente', 'prise-tronquee', 'prise-sans-config', 'prise-entiere', 'prise-origine']) prise(path.join(pc, n));
@@ -122,4 +128,14 @@ test('de bout en bout : NAS éteint, puis rallumé, la même prise est terminée
   assert.equal(JSON.parse(lis(path.join(serie, 'prise-autre', 'config.json'))).style, 'points');
   // Tout est fini : le même titre crée maintenant une nouvelle prise.
   assert.match(lance().stdout, /^RESULTAT "montages~prise-ete-a-la-mer-2"/m);
+
+  // Rush refilmé sous le même nom de fichier entre l'échec et la relance : nouvelle prise, l'ancien rush reste sur le PC.
+  fs.renameSync(nas, nas + '-off'); fs.writeFileSync(nas, '');
+  assert.match(lance({ titre: 'Refait' }).stdout, /^ERREUR/m);
+  const ancien = fs.readFileSync(rush);
+  fs.rmSync(nas); fs.renameSync(nas + '-off', nas);
+  assert.equal(spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=320x240:d=2', '-f', 'lavfi', '-i', 'sine=d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', rush]).status, 0);
+  assert.match(lance({ titre: 'Refait' }).stdout, /^RESULTAT "montages~prise-refait-2"/m);
+  assert.deepEqual(fs.readFileSync(path.join(nas, 'projets', 'montages', 'prise-refait-2', 'projet', 'rush.mp4')), fs.readFileSync(rush));
+  assert.deepEqual(fs.readFileSync(path.join(serie, 'prise-refait', 'projet', 'rush.mp4')), ancien);
 }));
