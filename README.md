@@ -3,7 +3,7 @@
 Appli Windows (Tauri 2) pour tourner, monter par le texte et retoucher les vidéos de `video-ia`. Sans IA payante. Lancer : double-clic sur `Atelier vidéo.exe`.
 
 - `ui/` : interface sans framework, scripts dans le même espace global (un nom déclaré deux fois bloque tout un fichier). `relecture.js` (prises, notes, vidéo), `prises.js` (prises d'une phrase redite à comparer), `plans.js` (plans de l'aperçu, même calcul que `build.mjs`), `atelier.js` (nouveau rush, scripts et tournage, points, Immich), `reglages.js` (image, son, préréglages), `boutons.js` (boutons d'origine, icônes), `modifier.js` (éditeur de boutons).
-- `src-tauri/src/` : `nas.rs` (lecture du NAS, notes, scripts, vidéos par tranches), `filmcraft.rs`, `reglages.rs`, `travail.rs` (lance `outils/travail.mjs`).
+- `src-tauri/src/` : `nas.rs` (lecture du NAS, notes, scripts, vidéos par tranches), `file.rs` (file de tâches), `filmcraft.rs`, `reglages.rs`, `travail.rs` (lance `outils/travail.mjs`).
 - `outils/` (embarqué dans l'exe) : `travail.mjs` (montage, essai en points, nouveau rush), `decoupe.mjs` (premier découpage : « coupé », hésitations, redites, script ; sans script ni « coupé », une phrase redite est « à choisir », prise par défaut au meilleur `projet/scores.json` ou la dernière), `schemas.mjs` (schémas en points), `immich.mjs`, `musique.mjs` (musique sous la voix : 0,35 pendant la parole, fondu de fin). Tests : `node --test outils/*.test.mjs tests/*.test.mjs` et `cargo test`, lancés par la CI à chaque PR.
 - Prise déjà montée : « Refaire le montage » crée `prise-X-v2`, `-v3`… sur le PC et le NAS, l'ancienne n'est jamais modifiée. Nouveau rush : `video-ia/montages/prise-<titre>`.
 - Immich : rien n'est envoyé sans un clic sur « Envoyer dans Immich ».

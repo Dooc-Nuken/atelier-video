@@ -9,12 +9,25 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::http::{Request, Response, StatusCode};
 
 type Res<T> = Result<T, String>;
 const NOTES: &str = "notes-relecture.json";
 const TRANCHE: u64 = 4 << 20;
+
+type Cache = Mutex<Option<(Instant, bool)>>;
+
+/// Dernier résultat de `teste` s'il a moins de `duree`. Le verrou est tenu pendant le test : une rafale n'en fait qu'un.
+fn recent(cache: &Cache, duree: Duration, teste: impl FnOnce() -> bool) -> bool {
+    let Ok(mut cache) = cache.lock() else { return teste() };
+    if let Some((_, resultat)) = cache.filter(|(quand, _)| quand.elapsed() < duree) {
+        return resultat;
+    }
+    let resultat = teste();
+    *cache = Some((Instant::now(), resultat));
+    resultat
+}
 
 pub fn racine() -> PathBuf {
     std::env::var_os("ATELIER_NAS").map_or_else(|| r"\\192.168.1.252\video-ia".into(), PathBuf::from)
@@ -351,7 +364,16 @@ fn plage(h: &str, taille: u64) -> Option<(u64, u64)> {
 }
 
 pub fn media(req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    static CACHE: Cache = Mutex::new(None);
+    media_avec(req, &CACHE, || joignable().is_ok())
+}
+
+fn media_avec(req: &Request<Vec<u8>>, cache: &Cache, teste: impl FnOnce() -> bool) -> Response<Vec<u8>> {
     let vide = |s: StatusCode| Response::builder().status(s).body(vec![]).unwrap();
+    // Avant tout accès : un NAS éteint bloque ~20 s, même pour lire config.json. Seuls les essais en points sont sur ce PC.
+    if !req.uri().path().starts_with("/points/") && !recent(cache, Duration::from_secs(5), teste) {
+        return vide(StatusCode::SERVICE_UNAVAILABLE);
+    }
     let Ok(chemin) = chemin_media(req.uri().path()) else { return vide(StatusCode::NOT_FOUND) };
     let lire = || -> std::io::Result<Response<Vec<u8>>> {
         let mut f = fs::File::open(&chemin)?;
@@ -378,12 +400,59 @@ pub fn media(req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn dossier_notes() -> PathBuf {
         let d = std::env::temp_dir().join(format!("atelier-notes-{}-{:?}", std::process::id(), std::thread::current().id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    fn requete(url: &str) -> Request<Vec<u8>> {
+        Request::builder().uri(url).body(vec![]).unwrap()
+    }
+
+    #[test]
+    fn media_refuse_le_nas_avant_de_resoudre_la_prise() {
+        let cache = Mutex::new(None);
+        let appels = AtomicUsize::new(0);
+        let rep = media_avec(&requete("/prise/inconnue~prise-1/rush"), &cache, || {
+            appels.fetch_add(1, Ordering::SeqCst);
+            false
+        });
+        assert_eq!(rep.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(rep.body().is_empty());
+        assert_eq!(appels.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn points_ne_controle_pas_le_nas() {
+        let cache = Mutex::new(None);
+        let rep = media_avec(&requete("/points/inexistant.mp4"), &cache, || panic!("contrôle inattendu"));
+        assert_eq!(rep.status(), StatusCode::NOT_FOUND);
+        assert!(cache.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn joignabilite_est_gardee_jusqua_expiration() {
+        let cache = Mutex::new(None);
+        let appels = AtomicUsize::new(0);
+        let teste = || { appels.fetch_add(1, Ordering::SeqCst); true };
+        assert!(recent(&cache, Duration::from_millis(30), teste));
+        assert!(recent(&cache, Duration::from_millis(30), || panic!("cache expiré trop tôt")));
+        *cache.lock().unwrap() = Some((Instant::now() - Duration::from_millis(31), true));
+        assert!(recent(&cache, Duration::from_millis(30), || { appels.fetch_add(1, Ordering::SeqCst); true }));
+        assert_eq!(appels.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn echec_de_joignabilite_est_aussi_garde() {
+        let cache = Mutex::new(None);
+        let appels = AtomicUsize::new(0);
+        assert!(!recent(&cache, Duration::from_secs(5), || { appels.fetch_add(1, Ordering::SeqCst); false }));
+        assert!(!recent(&cache, Duration::from_secs(5), || panic!("échec non gardé")));
+        assert_eq!(appels.load(Ordering::SeqCst), 1);
     }
 
     fn changements(paires: &[(&str, Value)]) -> Map<String, Value> {
