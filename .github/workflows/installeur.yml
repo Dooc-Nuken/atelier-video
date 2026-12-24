@@ -37,6 +37,10 @@ jobs:
             src-tauri/target
           key: ${{ runner.os }}-cargo-release-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ steps.rustc.outputs.version }}
 
+      - name: Enlever un ancien installeur venu du cache
+        shell: pwsh
+        run: Remove-Item -Recurse -Force src-tauri/target/release/bundle -ErrorAction Ignore; exit 0
+
       - name: Construire l’installeur
         run: npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis --ci -- --locked
 
