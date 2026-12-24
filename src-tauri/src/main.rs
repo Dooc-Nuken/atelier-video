@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod filmcraft;
+mod file;
 mod nas;
 mod reglages;
 mod travail;
@@ -7,6 +8,8 @@ mod travail;
 use tauri::Manager;
 
 fn main() {
+    // Lecture des vidéos : 6 à la fois au plus, les autres attendent leur tour.
+    let lectures = file::File::new(6);
     let mut appli = tauri::Builder::default();
     // Un 2e double-clic sur l'exe ramène la fenêtre déjà ouverte (sauf pour un essai à côté).
     if std::env::var_os("ATELIER_ESSAI").is_none() {
@@ -18,8 +21,8 @@ fn main() {
         }));
     }
     appli
-        .register_asynchronous_uri_scheme_protocol("media", |_, req, rep| {
-            std::thread::spawn(move || rep.respond(nas::media(&req)));
+        .register_asynchronous_uri_scheme_protocol("media", move |_, req, rep| {
+            lectures.lance(move || rep.respond(nas::media(&req)));
         })
         .invoke_handler(tauri::generate_handler![
             nas::liste_prises,
