@@ -9,7 +9,7 @@ import * as immich from './immich.mjs';
 import { CIBLE, niveau, paroles, sousLaVoix } from './musique.mjs';
 import { inserts, plansIllus, recale, sources } from './inserts.mjs';
 import { volume } from './son.mjs';
-import { aReprendre, copie, ecrisMarque, empreinte, lisMarque, nettoie, publieRush, publieTexte } from './publication.mjs';
+import { aReprendre, copie, ecrisMarque, empreinte, lisMarque, nettoie, publieMontage, publieRush, renvoie } from './publication.mjs';
 
 const T = JSON.parse(fs.readFileSync(0, 'utf8'));
 const etape = (t) => console.log('ETAPE ' + t);
@@ -111,15 +111,12 @@ async function points() {
 }
 
 // ---------- Montage ----------
-const publie = (dst, nom) => {
-  const video = path.join(dst, 'livrable', 'video.mp4');
-  if (fs.existsSync(video)) { const liv = path.join(T.nas, 'livrables', `${T.serie}-${nom}`); fs.mkdirSync(liv, { recursive: true }); fs.copyFileSync(video, path.join(liv, 'video.mp4')); }
-  publieTexte(dst, path.join(T.nas, 'projets', T.serie, nom));
-};
-
+// Montages restés sur ce PC (NAS éteint à l'envoi), dans toutes les séries.
+const renvoieTout = () => { for (const s of new Set([T.serie, 'montages', 'test-pitch'])) if (fs.existsSync(path.join(T.depot, s))) renvoie(path.join(T.depot, s), T.nas, s, etape); };
 // T.cuts, T.rognes, T.illus ({ premier mot: [debut, fin] }), T.schemas, T.choix (prise gardée), T.style, T.image, T.son, T.musique (fichier de banque/musique, '' : aucune) : choix faits dans l'appli.
 async function montage() {
   const serie = path.join(T.depot, T.serie), src = path.join(serie, T.prise);
+  renvoieTout();
   nettoie(serie, path.join(T.nas, 'projets', T.serie));
 
   const cfg = lireJson(path.join(src, 'config.json'));
@@ -169,7 +166,8 @@ async function montage() {
     fs.renameSync(fini, video);
   }
   etape(`${tete} : envoi sur le NAS`);
-  publie(dst, nom);
+  if (!fs.existsSync(path.join(dst, '.en-cours'))) ecrisMarque(dst, {});
+  publieMontage(dst, T.nas, T.serie, nom);
   fs.rmSync(path.join(dst, '.en-cours'), { force: true });
   return `${T.serie}~${nom}`;
 }
@@ -181,6 +179,7 @@ async function nouveau() {
   T.serie = 'montages';
   const serie = path.join(T.depot, T.serie), projNas = path.join(T.nas, 'projets', T.serie);
   fs.mkdirSync(serie, { recursive: true });
+  renvoieTout();
   const base = baseDe(T.titre), reprise = aReprendre(serie, T.source, base, baseDe);
   nettoie(serie, projNas, reprise);
   let nom = reprise ?? base; for (let n = 2; !reprise && (fs.existsSync(path.join(serie, nom)) || fs.existsSync(path.join(projNas, nom))); n++) nom = `${base}-${n}`;

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copie, nettoie, publieRush } from '../outils/publication.mjs';
+import { copie, nettoie, publieRush, publieMontage, renvoie } from '../outils/publication.mjs';
 
 const essai = (f) => () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'atelier-publication-')); try { f(d); } finally { fs.rmSync(d, { recursive: true, force: true }); } };
 const ecris = (f, t) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
@@ -89,19 +89,76 @@ test('nettoyage : un rush absent du NAS, ou d’une autre taille, n’est pas su
   assert.deepEqual(fs.readdirSync(pc).filter((n) => fs.existsSync(path.join(pc, n, '.en-cours'))).sort(), ['prise-absente', 'prise-origine', 'prise-sans-config', 'prise-seule-v2', 'prise-tronquee']);
 }));
 
+test('nettoyage garde les montages terminés en attente, NAS présent ou éteint', essai((d) => {
+  const pc = path.join(d, 'pc'), nas = path.join(d, 'nas');
+  prise(path.join(pc, 'prise'));
+  for (const n of ['prise-v2', 'prise-v3']) {
+    prise(path.join(pc, n)); ecris(path.join(pc, n, 'livrable', 'video.mp4'), 'video entière');
+    fs.rmSync(path.join(pc, n, 'projet', 'rush.mp4')); fs.linkSync(path.join(pc, 'prise', 'projet', 'rush.mp4'), path.join(pc, n, 'projet', 'rush.mp4')); // rush lié, comme une vraie version
+  }
+  nettoie(pc, nas, ''); // NAS éteint
+  ecris(path.join(nas, 'prise-v3', 'config.json'), '{}');
+  nettoie(pc, nas, ''); // NAS présent
+  for (const n of ['prise-v2', 'prise-v3']) for (const f of ['.en-cours', 'livrable/video.mp4']) assert.ok(fs.existsSync(path.join(pc, n, f)), `${n}/${f}`);
+}));
+
+test('nettoyage efface toujours un montage interrompu avant la vidéo finale', essai((d) => {
+  const pc = path.join(d, 'pc'); prise(path.join(pc, 'prise'));
+  prise(path.join(pc, 'prise-v2')); fs.rmSync(path.join(pc, 'prise-v2', 'projet', 'rush.mp4'));
+  fs.linkSync(path.join(pc, 'prise', 'projet', 'rush.mp4'), path.join(pc, 'prise-v2', 'projet', 'rush.mp4'));
+  nettoie(pc, path.join(d, 'nas'), '');
+  assert.ok(!fs.existsSync(path.join(pc, 'prise-v2')));
+}));
+
+test('renvoie publie les montages en attente, garde un échec et continue', essai((d) => {
+  const pc = path.join(d, 'pc'), nas = path.join(d, 'nas'), etapes = [];
+  for (const n of ['prise-v2', 'prise-v3']) { prise(path.join(pc, n)); ecris(path.join(pc, n, 'livrable', 'video.mp4'), n); ecris(path.join(pc, n, 'config.json'), '{}'); for (const f of ['transcript.json', 'segments.json', 'silences.json']) ecris(path.join(pc, n, 'projet', f), '[]'); }
+  const rendus = [];
+  try {
+    remplace(rendus, 'copyFileSync', (vrai, s, t) => { if (path.basename(path.dirname(path.dirname(s))) === 'prise-v2') throw Object.assign(new Error('x'), { code: 'EIO' }); vrai(s, t); });
+    renvoie(pc, nas, 'montages', (m) => etapes.push(m));
+  } finally { rendus.forEach((f) => f()); }
+  assert.ok(fs.existsSync(path.join(pc, 'prise-v2', '.en-cours')));
+  assert.ok(fs.existsSync(path.join(pc, 'prise-v3', 'livrable', 'video.mp4')));
+  assert.ok(!fs.existsSync(path.join(pc, 'prise-v3', '.en-cours')));
+  assert.ok(fs.existsSync(path.join(nas, 'livrables', 'montages-prise-v3', 'video.mp4')));
+}));
+
+test('renvoie ne remplace pas la config d’une version venant d’un autre PC', essai((d) => {
+  const pc = path.join(d, 'pc'), nas = path.join(d, 'nas'), n = 'prise-v2';
+  prise(path.join(pc, n)); ecris(path.join(pc, n, 'livrable', 'video.mp4'), 'video'); ecris(path.join(pc, n, 'config.json'), '{"pc":1}');
+  const distant = path.join(nas, 'projets', 'montages', n); ecris(path.join(distant, 'config.json'), '{"pc":2}');
+  renvoie(pc, nas, 'montages', () => {});
+  assert.equal(lis(path.join(distant, 'config.json')), '{"pc":2}');
+  assert.ok(fs.existsSync(path.join(pc, n, '.en-cours')));
+}));
+
+test('renvoie laisse un nouveau rush pas encore envoyé à publieRush', essai((d) => {
+  const pc = path.join(d, 'pc'), nas = path.join(d, 'nas'), dst = path.join(pc, 'prise');
+  prise(dst); ecris(path.join(dst, 'livrable', 'video.mp4'), 'video'); ecris(path.join(dst, '.en-cours'), '{"titre":"Été","pret":true}');
+  renvoie(pc, nas, 'montages', () => {});
+  assert.ok(!fs.existsSync(nas));
+  assert.ok(fs.existsSync(path.join(dst, '.en-cours')));
+}));
+
 const absent = !!spawnSync('ffmpeg', ['-version']).error;
-test('de bout en bout : NAS éteint, puis rallumé, la même prise est terminée', { skip: absent && 'ffmpeg absent' }, essai((d) => {
+// Faux dépôt video-ia, faux npx et vrai travail.mjs. Le NAS est un dossier de `d`.
+const bac = (d) => {
   const depot = path.join(d, 'depot'), nas = path.join(d, 'nas'), bin = path.join(d, 'bin'), rush = path.join(d, 'rush.mp4'), serie = path.join(depot, 'montages');
   ecris(path.join(depot, 'test-pitch', 'grades.json'), '{}');
-  ecris(path.join(depot, 'test-pitch', 'outils', 'build.mjs'), "import fs from 'node:fs'; for (const f of ['silences', 'segments']) fs.writeFileSync(process.argv[2] + `/projet/${f}.json`, '[]');");
-  // Faux npx : écrit la transcription et compte ses passages.
-  ecris(path.join(bin, 'faux.mjs'), "import fs from 'node:fs'; const a = process.argv; fs.appendFileSync(import.meta.dirname + '/passages', 'x'); fs.writeFileSync(a[a.indexOf('-d') + 1] + '/transcript.json', JSON.stringify([{ text: 'Bonjour.', start: 0, end: 0.5 }]));");
+  ecris(path.join(depot, 'test-pitch', 'outils', 'build.mjs'), "import fs from 'node:fs'; fs.writeFileSync(process.argv[2] + '/projet/silences.json', '[]'); fs.writeFileSync(process.argv[2] + '/projet/segments.json', JSON.stringify({ total: 1, segs: [] })); fs.mkdirSync(process.argv[2] + '/livrable', { recursive: true });");
+  // Faux npx : « render » rend le rush tel quel ; sinon il écrit la transcription et compte ses passages.
+  ecris(path.join(bin, 'faux.mjs'), "import fs from 'node:fs'; const a = process.argv, r = a.indexOf('render'); if (r > 0) fs.copyFileSync(a[r + 1] + '/rush.mp4', a[a.indexOf('-o') + 1]); else { fs.appendFileSync(import.meta.dirname + '/passages', 'x'); fs.writeFileSync(a[a.indexOf('-d') + 1] + '/transcript.json', JSON.stringify([{ text: 'Bonjour.', start: 0, end: 0.5 }])); }");
   ecris(path.join(bin, 'npx.cmd'), '@node "%~dp0faux.mjs" %*\r\n');
   ecris(path.join(bin, 'npx'), '#!/bin/sh\nexec node "$(dirname "$0")/faux.mjs" "$@"\n'); fs.chmodSync(path.join(bin, 'npx'), 0o755);
   assert.equal(spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=320x240:d=1', '-f', 'lavfi', '-i', 'sine=d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', rush]).status, 0);
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'));
   env.PATH = bin + path.delimiter + (process.env.PATH ?? process.env.Path);
   const lance = (plus) => spawnSync(process.execPath, [fileURLToPath(new URL('../outils/travail.mjs', import.meta.url))], { env, encoding: 'utf8', input: JSON.stringify({ quoi: 'nouveau', depot, nas, titre: 'Été à la mer', style: 'face', script: '', source: { fichier: rush }, ...plus }) });
+  return { depot, nas, bin, rush, serie, lance };
+};
+test('de bout en bout : NAS éteint, puis rallumé, la même prise est terminée', { skip: absent && 'ffmpeg absent' }, essai((d) => {
+  const { nas, bin, rush, serie, lance } = bac(d);
   const passages = () => lis(path.join(bin, 'passages')).length, local = path.join(serie, 'prise-ete-a-la-mer', 'projet', 'rush.mp4');
 
   fs.writeFileSync(nas, ''); // un fichier à la place du dossier : toute copie échoue
@@ -138,4 +195,39 @@ test('de bout en bout : NAS éteint, puis rallumé, la même prise est terminée
   assert.match(lance({ titre: 'Refait' }).stdout, /^RESULTAT "montages~prise-refait-2"/m);
   assert.deepEqual(fs.readFileSync(path.join(nas, 'projets', 'montages', 'prise-refait-2', 'projet', 'rush.mp4')), fs.readFileSync(rush));
   assert.deepEqual(fs.readFileSync(path.join(serie, 'prise-refait', 'projet', 'rush.mp4')), ancien);
+}));
+
+test('de bout en bout : NAS éteint à l’envoi, les montages finis sont gardés puis envoyés', { skip: absent && 'ffmpeg absent' }, essai((d) => {
+  const { depot, nas, serie, lance } = bac(d), nom = 'prise-ete-a-la-mer', v2 = `${nom}-v2`;
+  const video = (n) => path.join(serie, n, 'livrable', 'video.mp4'), envoyee = (n) => path.join(nas, 'livrables', `montages-${n}`, 'video.mp4');
+  const monte = () => lance({ quoi: 'montage', serie: 'montages', prise: nom });
+  fs.mkdirSync(nas);
+  assert.match(lance().stdout, /^RESULTAT/m);
+
+  fs.renameSync(nas, nas + '-off'); fs.writeFileSync(nas, '');
+  const r1 = monte();
+  assert.match(r1.stdout, /^ERREUR La copie sur le NAS a échoué.*montage est conservé/m, r1.stdout + r1.stderr);
+  const premier = fs.readFileSync(video(nom));
+  assert.match(monte().stdout, /^ERREUR La copie sur le NAS a échoué/m); // version 2, pas envoyée non plus
+  const second = fs.readFileSync(video(v2));
+  assert.match(lance({ titre: 'Autre' }).stdout, /^ERREUR/m); // un autre travail, NAS toujours éteint : rien ne part
+  assert.deepEqual(fs.readFileSync(video(nom)), premier);
+  assert.deepEqual(fs.readFileSync(video(v2)), second);
+
+  fs.rmSync(nas); fs.renameSync(nas + '-off', nas);
+  assert.match(lance({ titre: 'Encore' }).stdout, /^RESULTAT "montages~prise-encore"/m);
+  assert.deepEqual(fs.readFileSync(envoyee(nom)), premier);
+  assert.deepEqual(fs.readFileSync(envoyee(v2)), second);
+  assert.ok(fs.existsSync(path.join(nas, 'projets', 'montages', v2, 'config.json')));
+  for (const n of [nom, v2]) assert.ok(!fs.existsSync(path.join(serie, n, '.en-cours')), n);
+  assert.ok(!fs.existsSync(path.join(serie, `${nom}-v3`)));
+
+  // Un montage envoie aussi ce qui attend, même dans l'autre série.
+  fs.renameSync(nas, nas + '-off'); fs.writeFileSync(nas, '');
+  assert.match(monte().stdout, /^ERREUR/m);
+  fs.renameSync(path.join(serie, `${nom}-v3`), path.join(depot, 'test-pitch', 'prise-b-v2'));
+  fs.rmSync(nas); fs.renameSync(nas + '-off', nas);
+  assert.match(monte().stdout, /^RESULTAT "montages~prise-ete-a-la-mer-v3"/m);
+  assert.ok(fs.existsSync(path.join(nas, 'livrables', 'test-pitch-prise-b-v2', 'video.mp4')));
+  assert.ok(!fs.existsSync(path.join(depot, 'test-pitch', 'prise-b-v2', '.en-cours')));
 }));
