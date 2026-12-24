@@ -43,7 +43,7 @@ export function publieMontage(dst, nas, serie, nom) {
   try {
     if (fs.existsSync(video)) { fs.mkdirSync(liv, { recursive: true }); copie(video, path.join(liv, 'video.mp4')); }
     publieTexte(dst, prise);
-  } catch (e) { throw new Error(`La copie sur le NAS a échoué (${e.code ?? e.message}). Le montage est conservé sur ce PC. Il sera envoyé au début du prochain travail.`); }
+  } catch (e) { throw new Error(`La copie sur le NAS a échoué (${e.code ?? e.message}). Le montage est conservé sur ce PC. Il sera envoyé au début du prochain montage ou nouveau rush.`); }
 }
 
 const marque = (dst) => path.join(dst, '.en-cours');
@@ -75,11 +75,12 @@ export function nettoie(serie, nasSerie, sauf) {
 }
 
 // Montages terminés dont l'envoi a manqué : renvoyés. Un échec garde tout et n'arrête pas le travail demandé.
+// Marque avec un titre : nouveau rush pas encore sur le NAS, c'est publieRush qui le finit.
 // Une version « -vN » déjà sur le NAS avec un autre config.json vient d'un autre PC : on n'écrase rien.
 export function renvoie(serieLocale, nas, serie, etape) {
   for (const d of fs.readdirSync(serieLocale)) {
     const dst = path.join(serieLocale, d);
-    if (!fs.existsSync(marque(dst)) || !fs.existsSync(path.join(dst, 'livrable', 'video.mp4'))) continue;
+    if (!fs.existsSync(marque(dst)) || !fs.existsSync(path.join(dst, 'livrable', 'video.mp4')) || lisMarque(dst).titre) continue;
     const distant = path.join(nas, 'projets', serie, d);
     if (/-v\d+$/.test(d)) {
       try {
@@ -88,6 +89,6 @@ export function renvoie(serieLocale, nas, serie, etape) {
       } catch { continue; }
     }
     etape(`Envoi en attente : ${d}`);
-    try { publieMontage(dst, nas, serie, d); fs.rmSync(marque(dst), { force: true }); } catch { /* repris au prochain travail */ }
+    try { publieMontage(dst, nas, serie, d); fs.rmSync(marque(dst), { force: true }); } catch { etape(`${d} : envoi raté, le montage reste sur ce PC`); }
   }
 }

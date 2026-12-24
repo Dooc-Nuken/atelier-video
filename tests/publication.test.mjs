@@ -91,10 +91,15 @@ test('nettoyage : un rush absent du NAS, ou d’une autre taille, n’est pas su
 
 test('nettoyage garde les montages terminés en attente, NAS présent ou éteint', essai((d) => {
   const pc = path.join(d, 'pc'), nas = path.join(d, 'nas');
-  for (const n of ['prise-v2', 'prise-v3']) { prise(path.join(pc, n)); ecris(path.join(pc, n, 'livrable', 'video.mp4'), 'video entière'); }
-  nettoie(pc, nas, '');
-  assert.deepEqual(fs.readdirSync(pc).sort(), ['prise-v2', 'prise-v3']);
-  for (const n of ['prise-v2', 'prise-v3']) assert.ok(fs.existsSync(path.join(pc, n, '.en-cours')));
+  prise(path.join(pc, 'prise'));
+  for (const n of ['prise-v2', 'prise-v3']) {
+    prise(path.join(pc, n)); ecris(path.join(pc, n, 'livrable', 'video.mp4'), 'video entière');
+    fs.rmSync(path.join(pc, n, 'projet', 'rush.mp4')); fs.linkSync(path.join(pc, 'prise', 'projet', 'rush.mp4'), path.join(pc, n, 'projet', 'rush.mp4')); // rush lié, comme une vraie version
+  }
+  nettoie(pc, nas, ''); // NAS éteint
+  ecris(path.join(nas, 'prise-v3', 'config.json'), '{}');
+  nettoie(pc, nas, ''); // NAS présent
+  for (const n of ['prise-v2', 'prise-v3']) for (const f of ['.en-cours', 'livrable/video.mp4']) assert.ok(fs.existsSync(path.join(pc, n, f)), `${n}/${f}`);
 }));
 
 test('nettoyage efface toujours un montage interrompu avant la vidéo finale', essai((d) => {
@@ -126,6 +131,14 @@ test('renvoie ne remplace pas la config d’une version venant d’un autre PC',
   renvoie(pc, nas, 'montages', () => {});
   assert.equal(lis(path.join(distant, 'config.json')), '{"pc":2}');
   assert.ok(fs.existsSync(path.join(pc, n, '.en-cours')));
+}));
+
+test('renvoie laisse un nouveau rush pas encore envoyé à publieRush', essai((d) => {
+  const pc = path.join(d, 'pc'), nas = path.join(d, 'nas'), dst = path.join(pc, 'prise');
+  prise(dst); ecris(path.join(dst, 'livrable', 'video.mp4'), 'video'); ecris(path.join(dst, '.en-cours'), '{"titre":"Été","pret":true}');
+  renvoie(pc, nas, 'montages', () => {});
+  assert.ok(!fs.existsSync(nas));
+  assert.ok(fs.existsSync(path.join(dst, '.en-cours')));
 }));
 
 const absent = !!spawnSync('ffmpeg', ['-version']).error;
@@ -185,7 +198,7 @@ test('de bout en bout : NAS éteint, puis rallumé, la même prise est terminée
 }));
 
 test('de bout en bout : NAS éteint à l’envoi, les montages finis sont gardés puis envoyés', { skip: absent && 'ffmpeg absent' }, essai((d) => {
-  const { nas, serie, lance } = bac(d), nom = 'prise-ete-a-la-mer', v2 = `${nom}-v2`;
+  const { depot, nas, serie, lance } = bac(d), nom = 'prise-ete-a-la-mer', v2 = `${nom}-v2`;
   const video = (n) => path.join(serie, n, 'livrable', 'video.mp4'), envoyee = (n) => path.join(nas, 'livrables', `montages-${n}`, 'video.mp4');
   const monte = () => lance({ quoi: 'montage', serie: 'montages', prise: nom });
   fs.mkdirSync(nas);
@@ -208,4 +221,13 @@ test('de bout en bout : NAS éteint à l’envoi, les montages finis sont gardé
   assert.ok(fs.existsSync(path.join(nas, 'projets', 'montages', v2, 'config.json')));
   for (const n of [nom, v2]) assert.ok(!fs.existsSync(path.join(serie, n, '.en-cours')), n);
   assert.ok(!fs.existsSync(path.join(serie, `${nom}-v3`)));
+
+  // Un montage envoie aussi ce qui attend, même dans l'autre série.
+  fs.renameSync(nas, nas + '-off'); fs.writeFileSync(nas, '');
+  assert.match(monte().stdout, /^ERREUR/m);
+  fs.renameSync(path.join(serie, `${nom}-v3`), path.join(depot, 'test-pitch', 'prise-b-v2'));
+  fs.rmSync(nas); fs.renameSync(nas + '-off', nas);
+  assert.match(monte().stdout, /^RESULTAT "montages~prise-ete-a-la-mer-v3"/m);
+  assert.ok(fs.existsSync(path.join(nas, 'livrables', 'test-pitch-prise-b-v2', 'video.mp4')));
+  assert.ok(!fs.existsSync(path.join(depot, 'test-pitch', 'prise-b-v2', '.en-cours')));
 }));
