@@ -29,6 +29,9 @@ function retrouve(a, b) {
   return pos;
 }
 
+// `y` ne fait que redire la fin de `x` (« 30 secondes de ma voix, 5 minutes de travail. … 5 minutes de travail. »).
+const finSeule = (x, y) => y.m.length >= 3 && y.m.length < x.m.length && y.m.every((m, i) => m === x.m[x.m.length - y.m.length + i]);
+
 export const decoupe = (words, script = '') => prises(words, script).cuts;
 
 export function prises(words, script = '', scores = null) {
@@ -73,6 +76,9 @@ export function prises(words, script = '', scores = null) {
     for (const x of phrases.toReversed()) {
       if (x.hors) { coupe(x.a, x.b, 'Pas dans le script'); continue; }
       const commun = (y) => x.pos.filter((q) => y.pos.includes(q)).length;
+      // La fin redite seule ne remplace pas la phrase entière, sauf si le reste est redit aussi.
+      const seules = vus.filter((y) => !y.out && finSeule(x, y));
+      if (x.pos.filter((q) => vus.some((y) => !y.out && !seules.includes(y) && y.pos.includes(q))).length < x.pos.length * 0.3) for (const y of seules) { y.out = true; coupe(y.a, y.b, 'Fin redite seule'); }
       const deja = x.pos.filter((q) => vus.some((y) => !y.out && y.pos.includes(q))).length;
       if (deja >= x.pos.length * 0.6) { coupe(x.a, x.b, 'Redite plus loin'); continue; }
       // Une reprise abandonnée en route ne remplace pas la prise complète d'avant.
@@ -113,6 +119,12 @@ export function prises(words, script = '', scores = null) {
         choix.push(g);
       }
     }
+    // Une fin de phrase redite seule, dans les 3 phrases gardées qui suivent, saute : la phrase entière reste.
+    // Jamais dans une prise à choisir : l'interface la montre comme gardée.
+    const ecartee = (x) => raison.slice(x.a, x.b + 1).some((r) => r === 'Redite plus loin' || r === RAISON_PRISE);
+    const aChoisir = (x) => choix.some((g) => g.prises.some((p) => x.a >= p.a && x.b <= p.b));
+    const gardees = phrases.filter((x) => x.m.length && !ecartee(x));
+    gardees.forEach((y, k) => { if (!aChoisir(y) && gardees.slice(Math.max(0, k - 3), k).some((x) => finSeule(x, y))) coupe(y.a, y.b, 'Fin redite seule'); });
   }
 
   if (raison.every(Boolean)) return { cuts: [], choix: [] }; // tout couper n'aide personne
