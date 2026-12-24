@@ -439,10 +439,10 @@ mod tests {
         let cache = Mutex::new(None);
         let appels = AtomicUsize::new(0);
         let teste = || { appels.fetch_add(1, Ordering::SeqCst); true };
-        assert!(recent(&cache, Duration::from_millis(30), teste));
-        assert!(recent(&cache, Duration::from_millis(30), || panic!("cache expiré trop tôt")));
-        *cache.lock().unwrap() = Some((Instant::now() - Duration::from_millis(31), true));
-        assert!(recent(&cache, Duration::from_millis(30), || { appels.fetch_add(1, Ordering::SeqCst); true }));
+        assert!(recent(&cache, Duration::from_secs(60), teste));
+        assert!(recent(&cache, Duration::from_secs(60), || panic!("cache expiré trop tôt")));
+        *cache.lock().unwrap() = Some((Instant::now() - Duration::from_secs(61), true));
+        assert!(recent(&cache, Duration::from_secs(60), || { appels.fetch_add(1, Ordering::SeqCst); true }));
         assert_eq!(appels.load(Ordering::SeqCst), 2);
     }
 
