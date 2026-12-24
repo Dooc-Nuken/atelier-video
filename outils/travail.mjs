@@ -7,7 +7,7 @@ import { prises } from './decoupe.mjs';
 import { dessinables, schema } from './schemas.mjs';
 import * as immich from './immich.mjs';
 import { CIBLE, niveau, paroles, sousLaVoix } from './musique.mjs';
-import { inserts, plansIllus, sources } from './inserts.mjs';
+import { inserts, plansIllus, recale, sources } from './inserts.mjs';
 import { volume } from './son.mjs';
 
 const T = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -162,7 +162,7 @@ async function montage() {
     const out = (t) => { const s = segs.find((x) => t <= x.srcEnd); return s ? s.outStart + Math.max(0, t - s.srcStart) : total; };
     const schemas = (cfg.schemas || []).filter((s) => !apres.has(s.from) && !apres.has(s.to)).map((s) => ({ ...s, debut: out(mots[s.from].start), fin: Math.min(total - .4, out(mots[s.to].start) + .5) })).filter((s) => s.fin - s.debut > .8);
     const trouve = (x) => sources(x).map((f) => path.join(proj, f)).find((f) => fs.existsSync(f));
-    const plans = plansIllus({ illus: cfg.illus, mots, out, total, schemas, trouve });
+    const plans = plansIllus({ illus: cfg.illus, mots: recale(structuredClone(mots), lireJson(path.join(proj, 'silences.json'))), out, total, schemas, trouve });
     await enPoints({ plans, video: path.join(proj, 'montage.mp4'), images: Math.round(total * 30), bords: segs.slice(1).map((s) => Math.round(s.outStart * 30)), schemas, titres: lireJson(path.join(proj, 'captions.json')), visage: visage(cfg), tmp: path.join(proj, '.points'), sortie: video, titre: tete, fond });
   } else {
     const rendu = path.join(proj, 'rendu.mp4'), fini = path.join(proj, '.video.mp4');
@@ -212,8 +212,7 @@ async function nouveau() {
   const cfg = { rush: 'rush.mp4', titre: T.titre, style: T.style, script: T.script || '', cuts: [], fixes: {}, uncertain: [], keywords: [], origin: '50% 44%', lead: 0.15, tail: 0.08, illus: [] };
   const plans = () => { ecrireJson(path.join(dst, 'config.json'), cfg); return lance('node', [path.join(outils, 'build.mjs'), dst, '--no-ffmpeg', '--no-filmcraft'], 'Texte : découpage'); };
   await plans(); // écrit silences.json
-  const sil = lireJson(path.join(proj, 'silences.json'));
-  for (const w of mots) if (w.end - w.start >= .6) { const s = sil.find(([a]) => a > w.start + .15 && a < w.end); if (s) w.end = s[0]; }
+  recale(mots, lireJson(path.join(proj, 'silences.json')));
   // Score de prise (video-ia#32) s'il a déjà été calculé : il choisit la prise par défaut d'une phrase redite.
   const scores = fs.existsSync(path.join(proj, 'scores.json')) ? lireJson(path.join(proj, 'scores.json')) : null;
   ({ cuts: cfg.cuts, choix: cfg.choix } = prises(mots, T.script, scores));

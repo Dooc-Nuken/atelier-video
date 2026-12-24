@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { plansIllus, inserts, sources } from '../outils/inserts.mjs';
+import { plansIllus, inserts, recale, sources } from '../outils/inserts.mjs';
 
 const mots = Array.from({ length: 20 }, (_, i) => ({ start: i, end: i + 0.5 }));
 const plans = (illus, plus = {}) => plansIllus({ illus, mots, out: (t) => t, total: 20, schemas: [], trouve: (x) => x.src, ...plus });
@@ -15,6 +15,11 @@ const arrondi = (l) => l.map((x) => [+x.debut.toFixed(2), +x.fin.toFixed(2)]);
 test('instants : comme build.mjs, décalages compris', () => {
   assert.deepEqual(arrondi(plans([photo(3, 5), photo(10, 12, { debut: 1, fin: -0.5 })])), [[2.9, 5.65], [8.9, 12.15]]);
   assert.deepEqual(arrondi(plans([photo(0, 19)])), [[0, 19.65]]);
+});
+test('un mot long s’arrête au silence qu’il contient : l’illustration finit avec lui', () => {
+  const longs = recale([{ start: 0, end: 0.5 }, { start: 1, end: 5 }, { start: 6, end: 6.5 }], [[1.05, 1.1], [2, 5], [6.2, 6.4]]);
+  assert.deepEqual(longs.map((w) => w.end), [0.5, 2, 6.5]);
+  assert.deepEqual(arrondi(plans([photo(0, 1)], { mots: longs })), [[0, 2.15]]);
 });
 test('schéma au même moment, fichier absent ou autre genre : l’illustration saute', () => {
   assert.deepEqual(plans([photo(3, 5)], { schemas: [{ debut: 5, fin: 7 }] }), []);

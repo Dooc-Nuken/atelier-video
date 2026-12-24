@@ -5,6 +5,12 @@ import path from 'node:path';
 // Fichiers possibles d'une illustration dans projet/. build.mjs nomme le proxy d'un clip « a.mov.mp4 », ou « a.mp4 » avant décembre 2026.
 export const sources = (x) => x.kind === 'clip' ? [`assets/clips/${x.clip.replace(/[\\/]/g, '__')}.mp4`, `assets/clips/${path.parse(x.clip).name}.mp4`] : [x.src];
 
+// Un mot long s'arrête au début du silence qu'il contient, comme dans build.mjs. Change `mots` et le rend.
+export function recale(mots, silences) {
+  for (const w of mots) if (w.end - w.start >= .6) { const s = silences.find(([a]) => a > w.start + .15 && a < w.end); if (s) w.end = s[0]; }
+  return mots;
+}
+
 // Mêmes instants que build.mjs. Un schéma au même moment passe devant : l'illustration saute.
 // out : temps du rush → temps du montage. trouve : illustration → son fichier, ou undefined s'il manque.
 export function plansIllus({ illus, mots, out, total, schemas, trouve }) {
