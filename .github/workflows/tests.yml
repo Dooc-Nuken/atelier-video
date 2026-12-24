@@ -37,7 +37,7 @@ jobs:
         run: node --test "outils/*.test.mjs" "tests/*.test.mjs"
 
   rust:
-    name: Tests Rust et Node
+    name: Tests Rust
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -45,16 +45,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Installer Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-
-      # Pas de ffmpeg ici : les tests qui en ont besoin passent dans l'autre travail.
-      - name: Lancer les tests Node
-        run: node --test "outils/*.test.mjs" "tests/*.test.mjs"
 
       - name: Lire la version de Rust
         id: rustc
