@@ -40,6 +40,7 @@ fn main() {
             travail::immich_voir,
             travail::immich_envoyer,
             travail::choisir_rush,
+            travail::son_rush,
             filmcraft::ouvrir_filmcraft,
             filmcraft::creer_filmcraft,
             reglages::lire_boutons,

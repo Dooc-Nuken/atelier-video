@@ -8,12 +8,14 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
-const SCRIPTS: [(&str, &str); 5] = [
+const SCRIPTS: [(&str, &str); 7] = [
     ("travail.mjs", include_str!("../../outils/travail.mjs")),
     ("decoupe.mjs", include_str!("../../outils/decoupe.mjs")),
     ("schemas.mjs", include_str!("../../outils/schemas.mjs")),
     ("immich.mjs", include_str!("../../outils/immich.mjs")),
     ("musique.mjs", include_str!("../../outils/musique.mjs")),
+    ("inserts.mjs", include_str!("../../outils/inserts.mjs")),
+    ("son.mjs", include_str!("../../outils/son.mjs")),
 ];
 /// Numéro du processus en cours.
 static EN_COURS: Mutex<Option<u32>> = Mutex::new(None);
@@ -80,6 +82,13 @@ pub fn immich_envoyer(app: AppHandle, id: String) -> Result<Value, String> {
 #[tauri::command(async)]
 pub fn choisir_rush() -> Option<String> {
     rfd::FileDialog::new().set_title("Choisir un rush").add_filter("Vidéos", &["mp4", "mov", "mkv", "webm"]).pick_file().map(|f| f.to_string_lossy().into_owned())
+}
+
+/// Volume d'un rush pas encore copié, en LUFS.
+#[tauri::command(async)]
+pub fn son_rush(app: AppHandle, source: Value) -> Result<Value, String> {
+    self::source(&source)?;
+    immich(&app, json!({ "quoi": "son", "source": source }))
 }
 
 /// Lignes de la sortie de Node. Une ligne qui n'est pas en UTF-8 est convertie au mieux au lieu d'arrêter la lecture,

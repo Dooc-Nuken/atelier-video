@@ -7,6 +7,8 @@ import { prises } from './decoupe.mjs';
 import { dessinables, schema } from './schemas.mjs';
 import * as immich from './immich.mjs';
 import { CIBLE, niveau, paroles, sousLaVoix } from './musique.mjs';
+import { inserts, plansIllus, recale, sources } from './inserts.mjs';
+import { volume } from './son.mjs';
 
 const T = JSON.parse(fs.readFileSync(0, 'utf8'));
 const etape = (t) => console.log('ETAPE ' + t);
@@ -60,7 +62,7 @@ function onde(video, debut, duree) {
   return l.map((x) => x / (Math.max(...l) || 1));
 }
 // video : 30 i/s. bords : images où l'on peut changer de morceau. schemas : [{ debut, fin, modele, texte }] en secondes. visage : son centre, 0 à 1.
-async function enPoints({ video, images, bords, schemas, titres, visage: [vx, vy], tmp, sortie, titre, fond }) {
+async function enPoints({ video, images, bords, schemas, plans = [], titres, visage: [vx, vy], tmp, sortie, titre, fond }) {
   vide(tmp); fs.mkdirSync(tmp, { recursive: true });
   // Morceaux de 8 à 20 s (points.mjs garde tout en mémoire), jamais coupés au milieu d'un schéma sauf plan très long.
   const lim = [0], noms = [];
@@ -84,7 +86,9 @@ async function enPoints({ video, images, bords, schemas, titres, visage: [vx, vy
   }
   fs.writeFileSync(path.join(tmp, 'liste.txt'), lim.map((_, k) => `file 'm${k}.mp4'`).join('\n'));
   fs.writeFileSync(path.join(tmp, 'titres.ass'), ass(titres, noms));
-  await lance('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', 'liste.txt', '-i', video, ...entreeMusique(fond), '-map', '0:v', ...sonFinal('1:a', 2, fond), '-vf', 'ass=titres.ass', '-c:v', 'libx264', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-t', (images / 30).toFixed(3), '-movflags', '+faststart', 'fini.mp4'], `${titre} : sous-titres et son`, tmp);
+  // Entrées : 0 les morceaux, 1 la voix, puis les illustrations, puis la musique.
+  const { entrees, filtre } = inserts(plans);
+  await lance('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', 'liste.txt', '-i', video, ...entrees, ...entreeMusique(fond), '-filter_complex', filtre, '-map', '[v]', ...sonFinal('1:a', 2 + plans.length, fond), '-c:v', 'libx264', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-t', (images / 30).toFixed(3), '-movflags', '+faststart', 'fini.mp4'], `${titre} : sous-titres et son`, tmp);
   fs.renameSync(path.join(tmp, 'fini.mp4'), sortie);
   vide(tmp);
 }
@@ -157,7 +161,9 @@ async function montage() {
   if (cfg.style === 'points') {
     const out = (t) => { const s = segs.find((x) => t <= x.srcEnd); return s ? s.outStart + Math.max(0, t - s.srcStart) : total; };
     const schemas = (cfg.schemas || []).filter((s) => !apres.has(s.from) && !apres.has(s.to)).map((s) => ({ ...s, debut: out(mots[s.from].start), fin: Math.min(total - .4, out(mots[s.to].start) + .5) })).filter((s) => s.fin - s.debut > .8);
-    await enPoints({ video: path.join(proj, 'montage.mp4'), images: Math.round(total * 30), bords: segs.slice(1).map((s) => Math.round(s.outStart * 30)), schemas, titres: lireJson(path.join(proj, 'captions.json')), visage: visage(cfg), tmp: path.join(proj, '.points'), sortie: video, titre: tete, fond });
+    const trouve = (x) => sources(x).map((f) => path.join(proj, f)).find((f) => fs.existsSync(f));
+    const plans = plansIllus({ illus: cfg.illus, mots: recale(structuredClone(mots), lireJson(path.join(proj, 'silences.json'))), out, total, schemas, trouve });
+    await enPoints({ plans, video: path.join(proj, 'montage.mp4'), images: Math.round(total * 30), bords: segs.slice(1).map((s) => Math.round(s.outStart * 30)), schemas, titres: lireJson(path.join(proj, 'captions.json')), visage: visage(cfg), tmp: path.join(proj, '.points'), sortie: video, titre: tete, fond });
   } else {
     const rendu = path.join(proj, 'rendu.mp4'), fini = path.join(proj, '.video.mp4');
     await lance('npx', ['--yes', HF, 'render', proj, '-o', rendu], `${tete} : rendu`);
@@ -206,8 +212,7 @@ async function nouveau() {
   const cfg = { rush: 'rush.mp4', titre: T.titre, style: T.style, script: T.script || '', cuts: [], fixes: {}, uncertain: [], keywords: [], origin: '50% 44%', lead: 0.15, tail: 0.08, illus: [] };
   const plans = () => { ecrireJson(path.join(dst, 'config.json'), cfg); return lance('node', [path.join(outils, 'build.mjs'), dst, '--no-ffmpeg', '--no-filmcraft'], 'Texte : découpage'); };
   await plans(); // écrit silences.json
-  const sil = lireJson(path.join(proj, 'silences.json'));
-  for (const w of mots) if (w.end - w.start >= .6) { const s = sil.find(([a]) => a > w.start + .15 && a < w.end); if (s) w.end = s[0]; }
+  recale(mots, lireJson(path.join(proj, 'silences.json')));
   // Score de prise (video-ia#32) s'il a déjà été calculé : il choisit la prise par défaut d'une phrase redite.
   const scores = fs.existsSync(path.join(proj, 'scores.json')) ? lireJson(path.join(proj, 'scores.json')) : null;
   ({ cuts: cfg.cuts, choix: cfg.choix } = prises(mots, T.script, scores));
@@ -235,5 +240,7 @@ function chiffres(mots, cuts) {
   return l;
 }
 
-const QUOI = { montage, points, nouveau, 'immich-liste': immich.liste, 'immich-voir': () => immich.voir(T), 'immich-envoyer': () => immich.envoyer(T) };
+const son = () => volume(T.source.immich ? immich.flux(T.source.immich) : ['-i', T.source.fichier]);
+
+const QUOI = { montage, points, nouveau, son, 'immich-liste': immich.liste, 'immich-voir': () => immich.voir(T), 'immich-envoyer': () => immich.envoyer(T) };
 try { console.log('RESULTAT ' + JSON.stringify(await QUOI[T.quoi]())); } catch (e) { console.log('ERREUR ' + e.message.replace(/\s+/g, ' ').slice(0, 400)); process.exitCode = 1; }

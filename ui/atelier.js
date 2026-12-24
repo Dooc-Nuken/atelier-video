@@ -67,9 +67,17 @@ $('#dlgTournage').onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:-1,PageDown:1,Pa
 
 // ---------- Nouveau montage ----------
 let source=null;
+const SON_FAIBLE=-34;
 const metSource=(s,nom)=>{
   source=s;$('#nvSource').textContent=nom?'Choisi : '+nom:'Aucun rush choisi';$('#nvLancer').disabled=!s||enTravail;
   $$('#nvListe button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.id===s?.immich));
+  // Un rush enregistré trop bas se refait mieux qu'il ne se rattrape : le dire avant de lancer le montage.
+  const p=$('#nvSon');p.hidden=!s;p.textContent='Écoute du son…';
+  if(s)invoke('son_rush',{source:s}).catch(()=>null).then(v=>{
+    if(source!==s)return;
+    p.hidden=v!==null&&v>=SON_FAIBLE;
+    p.textContent=v===null?'Son pas vérifié.':`Son trop faible (${Math.round(v)} LUFS, il en faut au moins ${SON_FAIBLE}) : souffle probable après le montage. Refilmer plus près du micro si possible.`;
+  });
 };
 async function ouvreNouveau(){
   if(enTravail){toast('Un travail est en cours. Attendre sa fin.');return}
