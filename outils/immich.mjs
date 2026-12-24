@@ -9,6 +9,8 @@ const URL_ = process.env.IMMICH_URL || 'http://192.168.1.111:2283', ALBUM = 'Mon
 // Lue à la première requête seulement (travail.mjs importe ce module même sans Immich), puis gardée.
 let cle_;
 const cle = () => cle_ ??= fs.readFileSync(path.join(os.homedir(), '.config/immich/api-key'), 'utf8').trim();
+// De quoi lire la vidéo à distance avec ffmpeg, sans la copier (version légère d'Immich si elle existe).
+export const flux = (id) => ['-headers', `x-api-key: ${cle()}\r\n`, '-i', `${URL_}/api/assets/${id}/video/playback`];
 const brut = async (p, { json, ...o } = {}) => {
   const r = await fetch(`${URL_}/api${p}`, { ...o, headers: { 'x-api-key': cle(), ...(json && { 'content-type': 'application/json' }) }, body: json ? JSON.stringify(json) : o.body }).catch(() => { throw new Error('Immich ne répond pas.'); });
   if (!r.ok) throw new Error(`Immich refuse (${r.status}) : ${(await r.text()).slice(0, 200)}`);
