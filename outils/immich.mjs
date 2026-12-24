@@ -3,12 +3,15 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 const URL_ = process.env.IMMICH_URL || 'http://192.168.1.111:2283', ALBUM = 'Montages finis';
 // Lue à la première requête seulement (travail.mjs importe ce module même sans Immich), puis gardée.
 let cle_;
 const cle = () => cle_ ??= fs.readFileSync(path.join(os.homedir(), '.config/immich/api-key'), 'utf8').trim();
+// De quoi lire la vidéo à distance avec ffmpeg, sans la copier (version légère d'Immich si elle existe).
+export const flux = (id) => ['-headers', `x-api-key: ${cle()}\r\n`, '-i', `${URL_}/api/assets/${id}/video/playback`];
 const brut = async (p, { json, ...o } = {}) => {
   const r = await fetch(`${URL_}/api${p}`, { ...o, headers: { 'x-api-key': cle(), ...(json && { 'content-type': 'application/json' }) }, body: json ? JSON.stringify(json) : o.body }).catch(() => { throw new Error('Immich ne répond pas.'); });
   if (!r.ok) throw new Error(`Immich refuse (${r.status}) : ${(await r.text()).slice(0, 200)}`);
@@ -50,12 +53,10 @@ export async function liste() {
 
 export async function telecharge(id, vers, avance) {
   const { originalFileName } = await api(`/assets/${id}`), r = await brut(`/assets/${id}/original`);
-  const total = +r.headers.get('content-length'), f = fs.createWriteStream(vers);
+  const total = +r.headers.get('content-length');
   let lu = 0, vu = -1;
-  for await (const b of Readable.fromWeb(r.body)) {
-    if (!f.write(b)) await new Promise((ok) => f.once('drain', ok));
-    lu += b.length; const pc = total ? Math.floor(lu / total * 100) : 0; if (pc !== vu) avance(vu = pc);
-  }
-  await new Promise((ok, ko) => { f.on('error', ko); f.end(ok); });
+  // pipeline remonte toute erreur : disque plein, fichier verrouillé, téléchargement coupé.
+  const suivi = new Transform({ transform(b, _, suite) { lu += b.length; const pc = total ? Math.floor(lu / total * 100) : 0; if (pc !== vu) avance(vu = pc); suite(null, b); } });
+  await pipeline(Readable.fromWeb(r.body), suivi, fs.createWriteStream(vers));
   return originalFileName;
 }
