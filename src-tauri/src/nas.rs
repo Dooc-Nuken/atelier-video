@@ -83,12 +83,39 @@ fn video(nom: &str, quoi: &str) -> Res<PathBuf> {
     Ok(f)
 }
 
-fn lire_notes(nom: &str) -> Res<Map<String, Value>> {
-    let f = dossier(nom)?.join(NOTES);
-    if !f.try_exists().map_err(|e| e.to_string())? {
-        return Ok(Map::new());
+/// Tout le contenu du fichier de notes, `notes` toujours présent. Fichier absent ou vide, clé absente : pas de notes.
+/// Un contenu qu'on ne comprend pas reste une erreur : on ne l'écrase jamais.
+fn lire_racine_notes(f: &Path) -> Res<Map<String, Value>> {
+    let illisible = || format!("{} illisible", f.display());
+    let t = if f.try_exists().map_err(|e| e.to_string())? { fs::read_to_string(f).map_err(|e| format!("{} : {e}", f.display()))? } else { String::new() };
+    let t = t.trim_start_matches('\u{feff}').trim();
+    let v = if t.is_empty() { json!({}) } else { serde_json::from_str(t).map_err(|e| format!("{} : {e}", illisible()))? };
+    let Value::Object(mut racine) = v else { return Err(illisible()) };
+    if racine.get("notes").is_none_or(Value::is_null) {
+        racine.insert("notes".into(), json!({}));
     }
-    lire_json(&f)?["notes"].as_object().cloned().ok_or_else(|| format!("{} illisible", f.display()))
+    if racine["notes"].is_object() { Ok(racine) } else { Err(illisible()) }
+}
+
+fn lire_notes(f: &Path) -> Res<Value> {
+    Ok(lire_racine_notes(f)?["notes"].take())
+}
+
+/// Garde les clés posées par un autre outil. `null` efface une note.
+fn changer_notes(f: &Path, nom: &str, changements: Map<String, Value>) -> Res<()> {
+    let mut racine = lire_racine_notes(f)?;
+    if let Some(notes) = racine["notes"].as_object_mut() {
+        for (k, v) in changements {
+            if v.is_null() {
+                notes.remove(&k);
+            } else {
+                notes.insert(k, v);
+            }
+        }
+    }
+    racine.insert("prise".into(), json!(nom));
+    racine.insert("cle".into(), json!("index du premier mot de la phrase"));
+    ecrire_json(f, &Value::Object(racine))
 }
 
 #[tauri::command(async)]
@@ -122,7 +149,7 @@ pub fn lire_prise(nom: String) -> Res<Value> {
         "words": lire_json(&d.join("projet").join("transcript.json"))?,
         "segs": if segs.is_file() { lire_json(&segs)?["segs"].take() } else { json!([]) },
         "silences": silences,
-        "notes": lire_notes(&nom)?,
+        "notes": lire_notes(&d.join(NOTES))?,
         "hasRendu": video(&nom, "rendu").is_ok_and(|f| f.is_file()),
         "hasRush": video(&nom, "rush").is_ok_and(|f| f.is_file()),
     }))
@@ -134,15 +161,7 @@ pub fn ecrire_notes(nom: String, changements: Map<String, Value>) -> Res<()> {
     static VERROU: Mutex<()> = Mutex::new(());
     let _v = VERROU.lock().map_err(|e| e.to_string())?;
     joignable()?;
-    let mut notes = lire_notes(&nom)?;
-    for (k, v) in changements {
-        if v.is_null() {
-            notes.remove(&k);
-        } else {
-            notes.insert(k, v);
-        }
-    }
-    ecrire_json(&dossier(&nom)?.join(NOTES), &json!({ "prise": nom, "cle": "index du premier mot de la phrase", "notes": notes }))
+    changer_notes(&dossier(&nom)?.join(NOTES), &nom, changements)
 }
 
 /// Pose `fixes[index]` dans chaque config.json et rend les corrections du premier. `None` : retour au mot entendu.
@@ -359,6 +378,60 @@ pub fn media(req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dossier_notes() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("atelier-notes-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn changements(paires: &[(&str, Value)]) -> Map<String, Value> {
+        paires.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect()
+    }
+
+    #[test]
+    fn notes_absentes_nulles_ou_vides_sont_vides() {
+        let d = dossier_notes();
+        let f = d.join(NOTES);
+        assert_eq!(lire_notes(&f).unwrap(), json!({}));
+        for contenu in [r#"{}"#, r#"{"notes":null}"#, "", "   \n\t"] {
+            fs::write(&f, contenu).unwrap();
+            assert_eq!(lire_notes(&f).unwrap(), json!({}), "{contenu:?}");
+        }
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn notes_incomprehensibles_sont_refusees() {
+        let d = dossier_notes();
+        let f = d.join(NOTES);
+        for contenu in ["{", "[]", r#"{"notes":[]}"#, r#"{"notes":"texte"}"#] {
+            fs::write(&f, contenu).unwrap();
+            let erreur = lire_notes(&f).unwrap_err();
+            assert!(erreur.contains(&format!("{} illisible", f.display())), "{erreur}");
+            assert!(changer_notes(&f, "serie~prise-1", changements(&[("1", json!("x"))])).is_err());
+            assert_eq!(fs::read_to_string(&f).unwrap(), contenu, "fichier écrasé");
+        }
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn ecriture_relecture_effacement_et_autres_cles() {
+        let d = dossier_notes();
+        let f = d.join(NOTES);
+        fs::write(&f, r#"{"outil":"conservé","autre":{"x":1},"notes":{"2":"ancien"}}"#).unwrap();
+        changer_notes(&f, "serie~prise-1", changements(&[("3", json!("nouveau"))])).unwrap();
+        assert_eq!(lire_notes(&f).unwrap(), json!({ "2": "ancien", "3": "nouveau" }));
+        let contenu = lire_json(&f).unwrap();
+        assert_eq!(contenu["prise"], "serie~prise-1");
+        assert_eq!(contenu["cle"], "index du premier mot de la phrase");
+        assert_eq!(contenu["outil"], "conservé");
+        assert_eq!(contenu["autre"], json!({"x": 1}));
+        changer_notes(&f, "serie~prise-1", changements(&[("2", Value::Null)])).unwrap();
+        assert_eq!(lire_notes(&f).unwrap(), json!({ "3": "nouveau" }));
+        let _ = fs::remove_dir_all(d);
+    }
 
     #[test]
     fn plages() {
