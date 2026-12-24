@@ -8,7 +8,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
-const SCRIPTS: [(&str, &str); 7] = [
+const SCRIPTS: [(&str, &str); 8] = [
     ("travail.mjs", include_str!("../../outils/travail.mjs")),
     ("decoupe.mjs", include_str!("../../outils/decoupe.mjs")),
     ("schemas.mjs", include_str!("../../outils/schemas.mjs")),
@@ -16,6 +16,7 @@ const SCRIPTS: [(&str, &str); 7] = [
     ("musique.mjs", include_str!("../../outils/musique.mjs")),
     ("inserts.mjs", include_str!("../../outils/inserts.mjs")),
     ("son.mjs", include_str!("../../outils/son.mjs")),
+    ("publication.mjs", include_str!("../../outils/publication.mjs")),
 ];
 /// Numéro du processus en cours.
 static EN_COURS: Mutex<Option<u32>> = Mutex::new(None);

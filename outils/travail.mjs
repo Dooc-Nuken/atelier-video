@@ -9,6 +9,7 @@ import * as immich from './immich.mjs';
 import { CIBLE, niveau, paroles, sousLaVoix } from './musique.mjs';
 import { inserts, plansIllus, recale, sources } from './inserts.mjs';
 import { volume } from './son.mjs';
+import { aReprendre, copie, ecrisMarque, lisMarque, nettoie, publieRush, publieTexte } from './publication.mjs';
 
 const T = JSON.parse(fs.readFileSync(0, 'utf8'));
 const etape = (t) => console.log('ETAPE ' + t);
@@ -111,18 +112,15 @@ async function points() {
 
 // ---------- Montage ----------
 const publie = (dst, nom) => {
-  const proj = path.join(dst, 'projet'), pn = path.join(T.nas, 'projets', T.serie, nom), video = path.join(dst, 'livrable', 'video.mp4');
+  const video = path.join(dst, 'livrable', 'video.mp4');
   if (fs.existsSync(video)) { const liv = path.join(T.nas, 'livrables', `${T.serie}-${nom}`); fs.mkdirSync(liv, { recursive: true }); fs.copyFileSync(video, path.join(liv, 'video.mp4')); }
-  fs.mkdirSync(path.join(pn, 'projet'), { recursive: true });
-  for (const f of ['transcript.json', 'segments.json', 'silences.json']) fs.copyFileSync(path.join(proj, f), path.join(pn, 'projet', f));
-  fs.copyFileSync(path.join(dst, 'config.json'), path.join(pn, 'config.json'));
+  publieTexte(dst, path.join(T.nas, 'projets', T.serie, nom));
 };
 
 // T.cuts, T.rognes, T.illus ({ premier mot: [debut, fin] }), T.schemas, T.choix (prise gardée), T.style, T.image, T.son, T.musique (fichier de banque/musique, '' : aucune) : choix faits dans l'appli.
 async function montage() {
   const serie = path.join(T.depot, T.serie), src = path.join(serie, T.prise);
-  // Un montage interrompu laisse « .en-cours » : on enlève ce reste.
-  for (const d of fs.readdirSync(serie)) if (/^prise-.*-v\d+$/.test(d) && fs.existsSync(path.join(serie, d, '.en-cours'))) vide(path.join(serie, d));
+  nettoie(serie, path.join(T.nas, 'projets', T.serie));
 
   const cfg = lireJson(path.join(src, 'config.json'));
   if (!fs.existsSync(path.join(src, 'projet', cfg.rush))) throw new Error('Le rush n’est pas sur ce PC');
@@ -178,31 +176,52 @@ async function montage() {
 
 // ---------- Nouveau rush ----------
 // T.source : { immich: id } ou { fichier: chemin }. T.titre, T.style, T.script, T.auto.
+const baseDe = (titre) => 'prise-' + (titre.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 50).replace(/^-|-$/g, '').replace(/-v\d+$/, '') || 'sans-titre');
 async function nouveau() {
   T.serie = 'montages';
   const serie = path.join(T.depot, T.serie), projNas = path.join(T.nas, 'projets', T.serie);
   fs.mkdirSync(serie, { recursive: true });
-  for (const d of fs.readdirSync(serie)) if (fs.existsSync(path.join(serie, d, '.en-cours'))) vide(path.join(serie, d));
-  const base = 'prise-' + (T.titre.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').slice(0, 50).replace(/^-|-$/g, '').replace(/-v\d+$/, '') || 'sans-titre');
-  let nom = base; for (let n = 2; fs.existsSync(path.join(serie, nom)) || fs.existsSync(path.join(projNas, nom)); n++) nom = `${base}-${n}`;
+  const base = baseDe(T.titre), reprise = aReprendre(serie, T.source, base, baseDe);
+  nettoie(serie, projNas, reprise);
+  let nom = reprise ?? base; for (let n = 2; !reprise && (fs.existsSync(path.join(serie, nom)) || fs.existsSync(path.join(projNas, nom))); n++) nom = `${base}-${n}`;
   const dst = path.join(serie, nom), proj = path.join(dst, 'projet');
   fs.mkdirSync(proj, { recursive: true });
-  fs.writeFileSync(path.join(dst, '.en-cours'), '');
-
+  const demande = { source: T.source, titre: T.titre, style: T.style, script: T.script || '' }, avant = lisMarque(dst);
+  // Tout était prêt, seul l'envoi a manqué : on ne refait que l'envoi.
+  if (!avant.pret || avant.style !== demande.style || avant.script !== demande.script) {
+    ecrisMarque(dst, demande);
+    const rush = path.join(proj, 'rush.mp4');
+    if (!fs.existsSync(rush)) await prendRush(dst, rush);
+    await prepare(dst, rush);
+    ecrisMarque(dst, { ...demande, pret: true });
+  }
+  etape('Rush : envoi sur le NAS');
+  publieRush(dst, path.join(projNas, nom));
+  fs.rmSync(path.join(dst, '.en-cours'));
+  if (!T.auto) return `${T.serie}~${nom}`;
+  T.prise = nom;
+  return montage();
+}
+// Copie ou convertit le rush. rush.mp4 n'apparaît qu'une fois entier.
+async function prendRush(dst, rush) {
   let source = T.source.fichier;
   if (T.source.immich) { source = path.join(dst, 'source'); await immich.telecharge(T.source.immich, source, (pc) => etape(`Rush : copie depuis Immich ${pc} %`)); }
   const sonde = JSON.parse(spawnSync('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', source], { encoding: 'utf8', windowsHide: true }).stdout || '{}');
   const v = sonde.streams?.find((s) => s.codec_type === 'video');
   if (!v || !sonde.streams.some((s) => s.codec_type === 'audio')) throw new Error('Cette vidéo n’a pas d’image ou pas de son');
-  const rush = path.join(proj, 'rush.mp4');
   // L'appli lit le rush directement : H.264, 1920 px au plus. Sinon on le convertit.
   if (v.codec_name === 'h264' && v.pix_fmt === 'yuv420p' && Math.max(v.width, v.height) <= 1920 && /mp4/.test(sonde.format.format_name)) {
-    if (T.source.immich) fs.renameSync(source, rush); else { etape('Rush : copie'); fs.copyFileSync(source, rush); }
+    if (T.source.immich) fs.renameSync(source, rush); else { etape('Rush : copie'); copie(source, rush); }
   } else {
-    await lance('ffmpeg', ['-v', 'error', '-y', '-i', source, '-map', '0:v:0', '-map', '0:a:0', '-vf', "scale='if(gt(iw,ih),min(1920,iw),-2)':'if(gt(iw,ih),-2,min(1920,ih))',fps=30,format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-g', '30', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', rush], 'Rush : conversion');
+    const tmp = path.join(path.dirname(rush), '.rush.mp4');
+    await lance('ffmpeg', ['-v', 'error', '-y', '-i', source, '-map', '0:v:0', '-map', '0:a:0', '-vf', "scale='if(gt(iw,ih),min(1920,iw),-2)':'if(gt(iw,ih),-2,min(1920,ih))',fps=30,format=yuv420p", '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-g', '30', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', tmp], 'Rush : conversion');
+    fs.renameSync(tmp, rush);
     if (T.source.immich) fs.rmSync(source);
   }
-
+}
+// Texte, premier découpage et config.json, sur ce PC.
+async function prepare(dst, rush) {
+  const proj = path.join(dst, 'projet');
   await lance('npx', ['--yes', HF, 'transcribe', rush, '-d', proj, '--engine', 'parakeet', '--language', 'fr', '--json'], 'Texte : écoute du rush');
   const mots = fs.existsSync(path.join(proj, 'transcript.json')) ? lireJson(path.join(proj, 'transcript.json')) : [];
   if (!mots.length) throw new Error('Aucune parole trouvée dans ce rush');
@@ -218,14 +237,6 @@ async function nouveau() {
   ({ cuts: cfg.cuts, choix: cfg.choix } = prises(mots, T.script, scores));
   if (T.style === 'points') cfg.schemas = chiffres(mots, cfg.cuts);
   await plans();
-
-  etape('Rush : envoi sur le NAS');
-  publie(dst, nom);
-  fs.copyFileSync(rush, path.join(projNas, nom, 'projet', 'rush.mp4'));
-  fs.rmSync(path.join(dst, '.en-cours'));
-  if (!T.auto) return `${T.serie}~${nom}`;
-  T.prise = nom;
-  return montage();
 }
 // Style points : un nombre dit à voix haute devient un grand chiffre en points (rien d'inventé, 6 s entre deux).
 function chiffres(mots, cuts) {
