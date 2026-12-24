@@ -2,8 +2,6 @@ name: Installeur
 
 on:
   workflow_dispatch:
-  push:
-    branches: [installeur]
 
 permissions:
   contents: read
@@ -49,18 +47,3 @@ jobs:
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
           retention-days: 14
-
-      - name: Essai provisoire (installer, mettre à jour, désinstaller)
-        shell: pwsh
-        run: |
-          $setup = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe).FullName
-          "Installeur : $setup"
-          $donnees = "$env:APPDATA/fr.dooc.ateliervideo"; New-Item -ItemType Directory -Force $donnees | Out-Null; Set-Content "$donnees/boutons.json" "garde"
-          foreach ($i in 1..2) { $p = Start-Process $setup /S -Wait -PassThru; "Installation $i : code $($p.ExitCode)" }
-          $cle = Get-ChildItem HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall | Get-ItemProperty | Where-Object DisplayName -like "Atelier*"
-          $cle | Format-List DisplayName, InstallLocation, UninstallString
-          Get-ChildItem ($cle.InstallLocation.Trim('"'))
-          Get-ChildItem "$env:APPDATA/Microsoft/Windows/Start Menu/Programs" -Recurse -Filter "Atelier*"; Get-ChildItem ([Environment]::GetFolderPath("Desktop")) -Filter "Atelier*"
-          Start-Process ($cle.UninstallString.Trim('"')) /S -Wait; Start-Sleep 5
-          "Exe encore là : $(Test-Path (Join-Path $cle.InstallLocation.Trim('"') 'atelier-video.exe'))"
-          "Réglages gardés : $(Test-Path "$donnees/boutons.json")"
