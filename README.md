@@ -11,6 +11,7 @@ Appli Windows (Tauri 2) pour tourner, monter par le texte et retoucher les vidé
 - Boutons et préréglages : `%APPDATA%\fr.dooc.ateliervideo\`. Scripts : dossier `scripts` du NAS.
 - Compiler : `cargo build --release` dans `src-tauri/`, puis copier `target/release/atelier-video.exe` en `Atelier vidéo.exe`. Au premier lancement d'un exe neuf, Avast l'analyse ~15 s et peut fermer puis rouvrir la fenêtre.
 - Essais sans toucher aux vrais fichiers : variables `ATELIER_NAS`, `ATELIER_VIDEO_IA`, et `ATELIER_ESSAI=1` avec `WEBVIEW2_USER_DATA_FOLDER` pour ouvrir une 2e fenêtre.
+- Installeur : dans Actions, ouvrir « Installeur », cliquer sur « Run workflow », puis télécharger l'artefact et lancer le `-setup.exe`. Il s'installe sans droits admin et crée des raccourcis. Il n'est pas signé : Windows SmartScreen peut prévenir. Pour le désinstaller, utiliser les Paramètres de Windows. La désinstallation laisse les prises et les notes, et garde les boutons et préréglages si la case de suppression des données n'est pas cochée. Pour le construire en local, lancer `npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis --ci -- --locked` à la racine du dépôt.
 
 ## Licence
 
