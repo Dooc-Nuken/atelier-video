@@ -524,12 +524,12 @@ $$('[data-res]').forEach(x=>x.onclick=()=>{res=x.dataset.res;$$('[data-res]').fo
 
 // ---------- Clavier ----------
 document.addEventListener('keydown',e=>{
+  const el=document.activeElement,saisie=el?.tagName==='TEXTAREA'||el?.tagName==='INPUT'&&!/checkbox|range/.test(el.type)||el?.tagName==='SELECT';
   if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.repeat&&!modif&&!$('dialog[open]:not(#dlgReglages)')){
     if(e.key.toLowerCase()==='n'){e.preventDefault();ouvreNouveau();return}
-    if(e.key==='Enter'&&P&&!$('#refaire').disabled){e.preventDefault();$('#refaire').onclick();return}
+    if(e.key==='Enter'&&!saisie&&P&&!$('#refaire').disabled){e.preventDefault();$('#refaire').onclick();return}
   }
   if(e.ctrlKey||e.metaKey||e.altKey||modif||$('dialog[open]:not(#dlgReglages)'))return;
-  const el=document.activeElement,saisie=el?.tagName==='TEXTAREA'||el?.tagName==='INPUT'&&!/checkbox|range/.test(el.type)||el?.tagName==='SELECT';
   if(e.key==='Escape'){if(saisie)el.blur();else if($('#tiroir').classList.contains('ouvert'))tiroir(false);return}
   if(saisie)return;
   const saute=d=>()=>{const v=principal();v.currentTime=Math.max(0,v.currentTime+d)};

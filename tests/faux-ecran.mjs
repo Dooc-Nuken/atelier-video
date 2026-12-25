@@ -58,7 +58,7 @@ export async function ouvreAppli({ immich = [], scripts = [], stockage = {} } = 
 
   const calme = async () => { for (let i = 0; i < 5; i++) await tour(); };
   return {
-    $, appels, prises, retenus, stockage: localStorage, calme,
+    document, $, appels, prises, retenus, stockage: localStorage, calme,
     js: (code) => vm.runInContext(code, contexte),
     appels_de: (cmd) => appels.filter(([c]) => c === cmd).map(([, a]) => a),
     evenement: async (nom, payload) => { ecoutes[nom]?.({ payload }); await calme(); },
