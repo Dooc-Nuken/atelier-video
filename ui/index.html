@@ -80,6 +80,8 @@
     <dt><kbd>Échap</kbd></dt><dd>Sortir de la note, fermer un panneau</dd>
     <dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd></dt><dd>Montage, rush, les deux, aperçu</dd>
     <dt><kbd>/</kbd></dt><dd>Chercher un mot</dd>
+    <dt><kbd>Ctrl</kbd><kbd>N</kbd></dt><dd>Nouveau montage</dd>
+    <dt><kbd>Ctrl</kbd><kbd>Entrée</kbd></dt><dd>Monter, ou refaire le montage</dd>
     <dt><kbd>C</kbd></dt><dd>Copier les consignes</dd>
     <dt><kbd>I</kbd></dt><dd>Image et son</dd>
     <dt><kbd>F</kbd></dt><dd>Ouvrir dans FilmCraft</dd>
@@ -95,22 +97,26 @@
 
 <dialog id="dlgFini">
   <h2 id="finiTitre"></h2><p id="finiTexte"></p>
-  <div class="pied"><button class="btn" data-ferme>Fermer</button><button class="btn" id="finiMontrer">Ouvrir dans l’explorateur</button><button class="btn plein" id="finiVoir">Regarder</button></div>
+  <div class="pied"><button class="btn" data-ferme>Fermer</button><button class="btn" id="finiMontrer">Ouvrir dans l’explorateur</button><button class="btn" id="finiVoir">Regarder</button><button class="btn plein" id="finiEnvoyer">Envoyer dans Immich</button></div>
 </dialog>
 
 <dialog id="dlgNouveau" class="large">
   <h2>Nouveau montage</h2>
   <form id="formNouveau" autocomplete="off">
-    <p>1. Le rush : tes dernières vidéos dans Immich, ou un fichier de ce PC.</p>
+    <p>1. Le rush : tes dernières vidéos dans Immich, un fichier de ce PC, ou une vidéo glissée sur la fenêtre.</p>
     <div class="rushs" id="nvListe"></div>
     <div class="ligne"><button type="button" class="btn" id="nvFichier">Choisir un fichier…</button><span id="nvSource"></span></div>
     <p id="nvSon" role="status" hidden></p>
     <div class="champs">
       <label for="nvScript">2. Script</label><select id="nvScript"></select>
       <label for="nvTitre">3. Titre</label><input id="nvTitre" maxlength="80">
-      <span>4. Style</span><div class="radios"><label><input type="radio" name="style" value="face" checked> Face caméra : toi, coupes et gros sous-titres</label><label><input type="radio" name="style" value="points"> Points : silhouette et schémas en points</label></div>
-      <span>5. Étapes</span><div class="radios"><label><input type="radio" name="mode" value="texte" checked> Je découpe le texte d’abord, puis je lance le montage</label><label><input type="radio" name="mode" value="auto"> Tout automatique jusqu’à la vidéo finie</label></div>
     </div>
+    <details id="nvOptions"><summary id="nvResume">Style et étapes</summary>
+    <div class="champs">
+      <span>Style</span><div class="radios"><label><input type="radio" name="style" value="face" checked> Face caméra : toi, coupes et gros sous-titres</label><label><input type="radio" name="style" value="points"> Points : silhouette et schémas en points</label></div>
+      <span>Étapes</span><div class="radios"><label><input type="radio" name="mode" value="texte" checked> Je découpe le texte d’abord, puis je lance le montage</label><label><input type="radio" name="mode" value="auto"> Tout automatique jusqu’à la vidéo finie</label></div>
+    </div>
+    </details>
     <div class="pied"><button type="button" class="btn" data-ferme>Annuler</button><button class="btn plein" id="nvLancer">Commencer</button></div>
   </form>
 </dialog>

@@ -173,6 +173,9 @@ dialog.large{width:min(900px,94vw)}
 .champs{display:grid;grid-template-columns:90px 1fr;gap:10px 14px;align-items:start}
 .champs>label,.champs>span{padding-top:6px}
 .radios{display:grid;gap:4px;padding-top:6px}
+#nvOptions{margin-top:10px}
+#nvOptions summary{cursor:pointer;color:var(--doux)}
+#nvOptions .champs{margin-top:8px}
 input[type=radio],input[type=range]{accent-color:var(--texte)}
 .pied .etat{margin-right:auto;align-self:center}
 #scriptTexte{height:48vh;font-size:16px;line-height:1.5}
