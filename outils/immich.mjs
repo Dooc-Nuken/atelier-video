@@ -44,7 +44,7 @@ export async function envoyer({ fichier, nom }) {
 // Dernières vidéos filmées, avec vignette.
 export async function liste() {
   const { assets } = await api('/search/metadata', { method: 'POST', json: { type: 'VIDEO', size: 60, order: 'desc' } });
-  const l = assets.items.filter((a) => !/-prise-|^essai-/.test(a.originalFileName)).slice(0, 18);
+  const l = assets.items.filter((a) => !/(^|-)prise-|^essai-/.test(a.originalFileName)).slice(0, 18);
   return Promise.all(l.map(async (a) => ({
     id: a.id, nom: a.originalFileName, date: a.localDateTime, duree: a.duration,
     vignette: await brut(`/assets/${a.id}/thumbnail?size=thumbnail`).then(async (r) => `data:${r.headers.get('content-type')};base64,${Buffer.from(await r.arrayBuffer()).toString('base64')}`).catch(() => ''),

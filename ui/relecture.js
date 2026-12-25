@@ -221,7 +221,8 @@ function rendChanges(){
   const n=Object.keys(P.notes).filter(c=>CHOIX.test(c)).length,style=P.style!==(P.cfg.style||'face');
   $('#changes').hidden=false;$('#toutAnnuler').hidden=!n;
   $('#refaire').textContent=P.hasRendu?'Refaire le montage':'Monter';$('#refaire').disabled=enTravail||P.hasRendu&&!n&&!style;
-  $('#changesTexte').textContent=`${n?pluriel(n,'changement')+'. ':P.hasRendu?'':'Couper ce qui est raté, puis « Monter ». '}${n||style||!P.hasRendu?`Le montage fera ${fmt(P.total)}, environ ${Math.ceil(P.total*(P.style==='points'?COUT_POINTS:9.5)/60)} min de calcul.`:'Aucun changement.'}`;
+  const k=(P.cfg.choix||[]).filter(g=>P.notes[cleChoix(g)]==null).length;
+  $('#changesTexte').textContent=`${n?pluriel(n,'changement')+'. ':P.hasRendu?'':`${k?pluriel(k,'phrase')+' à choisir':'Couper ce qui est raté (X)'}, puis « Monter » (Ctrl+Entrée). `}${n||style||!P.hasRendu?`Le montage fera ${fmt(P.total)}, environ ${Math.ceil(P.total*(P.style==='points'?COUT_POINTS:9.5)/60)} min de calcul.`:'Aucun changement.'}`;
 }
 const COUT_POINTS=12; // secondes de calcul par seconde de vidéo
 $('#style').onchange=e=>{e.target.blur();if(P){P.style=e.target.value;rendChanges()}};
@@ -277,11 +278,15 @@ async function finTravail(d){
   enTravail=false;$('#travail').hidden=true;if(P)rendChanges();
   if(d.erreur){$('#etatTravail').textContent=d.erreur;if(d.erreur==='Arrêté')toast('Travail arrêté');else $('#dlgTravail').showModal();return}
   await rendBiblio();
-  if(d.quoi==='points')return fini('Essai en points prêt','Rangé avec les essais en points sur ce PC. Ton montage n’a pas changé.',d.resultat);
+  if(d.quoi==='points')return fini('Essai en points prêt','Rangé avec les essais en points sur ce PC. Ton montage n’a pas changé.',d.resultat,false);
   if(d.quoi==='nouveau'){
+    // Ce rush a servi : il ne sera plus choisi d'office.
+    if(rushLance)localStorage.setItem('lances',JSON.stringify([...lances(),rushLance].slice(-50)));
     await charge(d.resultat);
     if(P?.hasRendu)return fini('Montage prêt','Rangé sur le NAS, dans « livrables ».',d.resultat);
-    toast('Texte prêt. Couper ce qui est raté, puis « Monter ».');return;
+    toast('Texte prêt. Couper ce qui est raté, puis « Monter ».');
+    const k=P?P.phrases.findIndex(aDecider):-1;if(k>=0)choisit(k);
+    return;
   }
   // Les choix sont maintenant dans le montage : la prise de départ les oublie.
   for(const c of choixEnvoyes)garde({[c]:null},d.nom);
@@ -290,7 +295,8 @@ async function finTravail(d){
 }
 window.__TAURI__.event.listen('travail',({payload:d})=>d.etape?$('#travailTexte').textContent=d.etape:finTravail(d));
 $('#arreter').onclick=()=>invoke('arreter_travail');
-let choixEnvoyes=[];
+let choixEnvoyes=[], rushLance='';
+const aDecider=p=>p.groupe&&P.notes[cleChoix(p.groupe)]==null;
 $('#refaire').onclick=()=>{
   const cuts=cutsMontage(P.words,P.garde,P.cfg.cuts||[],P.cfg.choix,P.notes);
   choixEnvoyes=Object.keys(P.notes).filter(c=>CHOIX.test(c));
@@ -518,8 +524,12 @@ $$('[data-res]').forEach(x=>x.onclick=()=>{res=x.dataset.res;$$('[data-res]').fo
 
 // ---------- Clavier ----------
 document.addEventListener('keydown',e=>{
-  if(e.ctrlKey||e.metaKey||e.altKey||modif||$('dialog[open]:not(#dlgReglages)'))return;
   const el=document.activeElement,saisie=el?.tagName==='TEXTAREA'||el?.tagName==='INPUT'&&!/checkbox|range/.test(el.type)||el?.tagName==='SELECT';
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.repeat&&!modif&&!$('dialog[open]:not(#dlgReglages)')){
+    if(e.key.toLowerCase()==='n'){e.preventDefault();ouvreNouveau();return}
+    if(e.key==='Enter'&&!saisie&&P&&!$('#refaire').disabled){e.preventDefault();$('#refaire').onclick();return}
+  }
+  if(e.ctrlKey||e.metaKey||e.altKey||modif||$('dialog[open]:not(#dlgReglages)'))return;
   if(e.key==='Escape'){if(saisie)el.blur();else if($('#tiroir').classList.contains('ouvert'))tiroir(false);return}
   if(saisie)return;
   const saute=d=>()=>{const v=principal();v.currentTime=Math.max(0,v.currentTime+d)};

@@ -13,8 +13,11 @@ async function geste(g,id=courant){
 }
 
 // ---------- Fin d'un travail ----------
-function fini(titre,texte,id){
+function fini(titre,texte,id,aEnvoyer=true){
   $('#finiTitre').textContent=titre;$('#finiTexte').textContent=texte;
+  // Dernière étape du parcours : un clic montre la vidéo et l'envoie. Rien ne part sans ce clic.
+  $('#finiEnvoyer').hidden=!aEnvoyer;
+  $('#finiEnvoyer').onclick=()=>{$('#dlgFini').close();affiche(id);geste('envoyer',id)};
   $('#finiMontrer').onclick=()=>geste('montrer',id);
   $('#finiVoir').onclick=()=>{$('#dlgFini').close();affiche(id)};
   if(!$('#dlgFini').open)$('#dlgFini').showModal();
@@ -60,16 +63,29 @@ function rendTournage(){
 const avance=d=>{rang=Math.max(0,Math.min(tourne.length-1,rang+d));rendTournage()};
 $('#tourner').onclick=async()=>{
   tourne=passages($('#scriptTexte').value);if(!tourne.length){etatScript('Écrire le script d’abord');return}
-  await sauveScript();rang=0;rendTournage();$('#dlgTournage').showModal();
+  await sauveScript();rang=0;localStorage.setItem('tourne',JSON.stringify({nom:$('#scriptNom').value.trim(),quand:Date.now()}));rendTournage();$('#dlgTournage').showModal();
 };
 $('#tourneAvant').onclick=()=>avance(-1);$('#tourneApres').onclick=()=>avance(1);
 $('#dlgTournage').onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:-1,PageDown:1,PageUp:-1}[e.key];if(d){e.preventDefault();avance(d)}};
 
 // ---------- Nouveau montage ----------
-let source=null;
-const SON_FAIBLE=-34;
-const metSource=(s,nom)=>{
-  source=s;$('#nvSource').textContent=nom?'Choisi : '+nom:'Aucun rush choisi';$('#nvLancer').disabled=!s||enTravail;
+let source=null, sourceTitre='', titrePropose='', rushs=[], scriptsPrets=false, ouverture=0;
+const SON_FAIBLE=-34, RECENT=864e5, TOURNE_RECENT=2*864e5;
+// Immich donne l'heure locale de la prise de vue écrite comme de l'UTC (localDateTime) : la lire telle quelle.
+const dateRush=d=>new Date(d).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'UTC'});
+const ageRush=d=>{const x=new Date(d);return Date.now()-x.getTime()-x.getTimezoneOffset()*60000};
+// « Commencer » attend le rush et la liste des scripts : sinon Entrée lancerait sans le script tourné.
+const pretALancer=()=>{
+  $('#nvLancer').disabled=!source||!scriptsPrets||enTravail;
+  if(source&&!/^(INPUT|SELECT)$/.test(document.activeElement?.tagName))$('#nvLancer').focus(); // Entrée lance
+};
+// Le titre n'a pas à être tapé : nom du script, sinon nom du fichier ou date du rush. Un titre tapé reste.
+function proposeTitre(){
+  const t=$('#nvTitre');if(t.value.trim()&&t.value!==titrePropose)return;
+  t.value=titrePropose=($('#nvScript').value||sourceTitre).slice(0,80);
+}
+const metSource=(s,nom,titre=nom)=>{
+  source=s;sourceTitre=s?titre||'':'';if(s)proposeTitre();$('#nvSource').textContent=nom?'Choisi : '+nom:'Aucun rush choisi';pretALancer();
   $$('#nvListe button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.id===s?.immich));
   // Un rush enregistré trop bas se refait mieux qu'il ne se rattrape : le dire avant de lancer le montage.
   const p=$('#nvSon');p.hidden=!s;p.textContent='Écoute du son…';
@@ -81,20 +97,49 @@ const metSource=(s,nom)=>{
 };
 async function ouvreNouveau(){
   if(enTravail){toast('Un travail est en cours. Attendre sa fin.');return}
-  metSource(null);$('#nvTitre').value='';$('#nvListe').innerHTML='<div class="rien">Chargement des vidéos d’Immich…</div>';$('#dlgNouveau').showModal();
-  invoke('scripts').catch(()=>[]).then(l=>{scripts=l;$('#nvScript').innerHTML='<option value="">Sans script</option>'+l.map(s=>`<option>${esc(s.nom)}</option>`).join('')});
+  metSource(null);$('#nvTitre').value=titrePropose='';
+  for(const [nom,defaut] of [['style','face'],['mode','texte']])$(`input[name=${nom}][value=${localStorage.getItem(nom)||defaut}]`).checked=true;
+  resumeOptions(localStorage.getItem('style'),localStorage.getItem('mode'));$('#nvListe').innerHTML='<div class="rien">Chargement des vidéos d’Immich…</div>';$('#dlgNouveau').showModal();
+  scriptsPrets=false;const moi=++ouverture;$('#nvScript').innerHTML='<option value="">Chargement des scripts…</option>';$('#nvScript').value='';
+  invoke('scripts').catch(()=>[]).then(l=>{
+    if(moi!==ouverture)return;
+    scripts=l;$('#nvScript').innerHTML='<option value="">Sans script</option>'+l.map(s=>`<option>${esc(s.nom)}</option>`).join('');
+    // Le script qu'on vient de tourner est choisi d'office.
+    const t=lit('tourne');$('#nvScript').value=Date.now()-t.quand<TOURNE_RECENT&&l.some(s=>s.nom===t.nom)?t.nom:'';proposeTitre();
+    scriptsPrets=true;pretALancer();
+  });
   try{
-    const l=await invoke('immich_liste');
-    $('#nvListe').innerHTML=l.map(v=>`<button type="button" data-id="${esc(v.id)}" data-nom="${esc(v.nom)}" aria-pressed="false"><img src="${esc(srcVignette(v.vignette))}" alt="">${esc(new Date(v.date).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))}<small>${fmt((v.duree||0)/1000)}</small></button>`).join('')||'<div class="rien">Aucune vidéo dans Immich.</div>';
+    const l=rushs=await invoke('immich_liste');
+    $('#nvListe').innerHTML=l.map(v=>`<button type="button" data-id="${esc(v.id)}" data-nom="${esc(v.nom)}" aria-pressed="false"><img src="${esc(srcVignette(v.vignette))}" alt="">${esc(dateRush(v.date))}<small>${fmt((v.duree||0)/1000)}</small></button>`).join('')||'<div class="rien">Aucune vidéo dans Immich.</div>';
+    // Le rush du jour est déjà choisi, sauf s'il a déjà servi : Entrée suffit.
+    const v=l[0];
+    if(v&&!source&&ageRush(v.date)<RECENT&&!lances().includes(v.id))metSource({immich:v.id},v.nom,'Rush du '+dateRush(v.date));
   }catch(e){$('#nvListe').innerHTML=`<div class="rien">${esc(clair(e))} Choisir un fichier à la place.</div>`}
 }
-$('#nvListe').onclick=e=>{const b=e.target.closest('[data-id]');if(b)metSource({immich:b.dataset.id},b.dataset.nom)};
-$('#nvFichier').onclick=async()=>{const f=await invoke('choisir_rush');if(f)metSource({fichier:f},f.split('\\').pop())};
-$('#nvScript').onchange=e=>{if(!$('#nvTitre').value.trim())$('#nvTitre').value=e.target.value};
+const lances=()=>JSON.parse(localStorage.getItem('lances')||'[]');
+const sansExtension=f=>f.replace(/\.[^.]+$/,'');
+const metFichier=f=>{const nom=f.split('\\').pop();metSource({fichier:f},nom,sansExtension(nom))};
+function resumeOptions(style,mode){$('#nvResume').textContent=`Style ${STYLES[style]||STYLES.face}, ${mode==='auto'?'tout automatique':'texte d’abord'}. Changer…`}
+$('#formNouveau').onchange=()=>{const f=new FormData($('#formNouveau'));resumeOptions(f.get('style'),f.get('mode'))};
+// Glisser une vidéo sur la fenêtre : « Nouveau montage » s'ouvre avec elle.
+window.__TAURI__.event.listen('tauri://drag-drop',({payload})=>{
+  const f=payload.paths?.find(f=>/\.(mp4|mov|mkv|webm)$/i.test(f));
+  if(!f){toast('Glisser une vidéo : mp4, mov, mkv ou webm');return}
+  if(!$('#dlgNouveau').open){
+    if($('dialog[open]:not(#dlgReglages)')){toast('Fermer la fenêtre ouverte, puis glisser la vidéo');return}
+    ouvreNouveau();
+  }
+  if($('#dlgNouveau').open)metFichier(f);
+});
+$('#nvListe').onclick=e=>{const b=e.target.closest('[data-id]');if(!b)return;const v=rushs.find(v=>v.id===b.dataset.id);metSource({immich:b.dataset.id},b.dataset.nom,v&&'Rush du '+dateRush(v.date))};
+$('#nvFichier').onclick=async()=>{const f=await invoke('choisir_rush');if(f)metFichier(f)};
+$('#nvScript').onchange=proposeTitre;
 $('#formNouveau').onsubmit=e=>{
   e.preventDefault();const f=new FormData(e.target),titre=$('#nvTitre').value.trim();
+  if(!scriptsPrets){toast('Chargement des scripts…');return}
   if(!source||!titre){toast(source?'Donner un titre':'Choisir un rush');return}
   $('#dlgNouveau').close();
+  localStorage.setItem('style',f.get('style'));localStorage.setItem('mode',f.get('mode'));rushLance=source.immich||'';
   lance({quoi:'nouveau',source,titre,style:f.get('style'),auto:f.get('mode')==='auto',script:scripts.find(s=>s.nom===$('#nvScript').value)?.texte||''},'');
 };
 
