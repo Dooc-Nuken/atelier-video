@@ -138,3 +138,32 @@ test('les boutons radio sont repliés dans « Nouveau montage »', () => {
   const dlg = html.slice(html.indexOf('id="dlgNouveau"'), html.indexOf('id="dlgScripts"'));
   assert.doesNotMatch(dlg.replace(/<details[\s\S]*<\/details>/, ''), /type="radio"/);
 });
+
+test('Ctrl+Entrée pendant la saisie d’une note ne lance pas le montage', async () => {
+  const a = await ouvreAppli();
+  a.prises['montages~p'] = prise('montages~p');
+  await a.js('charge("montages~p")'); await a.calme();
+  a.document.activeElement = { tagName: 'TEXTAREA', blur() {} };
+  await a.touche('Enter', { ctrlKey: true });
+  assert.equal(a.appels_de('lancer_travail').length, 0);
+});
+
+test('avant la liste des scripts, Entrée ne lance pas un montage sans script', async () => {
+  const scripts = [{ nom: 'Pitch', texte: 'Bonjour à tous.' }];
+  const a = await ouvreAppli({ immich: [recent], scripts, stockage: { tourne: JSON.stringify({ nom: 'Pitch', quand: Date.now() }) } });
+  a.retenus.add('scripts');
+  await ouvre(a);
+  assert.equal(a.$('#nvLancer').disabled, true);
+  envoi(a); await a.calme();
+  assert.equal(a.appels_de('lancer_travail').length, 0);
+});
+
+test('l’heure d’un rush Immich est celle de la prise de vue, pas décalée par le fuseau', async () => {
+  const avant = process.env.TZ;
+  process.env.TZ = 'Europe/Paris';
+  try {
+    const a = await ouvreAppli({ immich: [{ ...vieux, date: '2026-07-14T15:30:00.000Z' }] });
+    await ouvre(a);
+    assert.match(a.$('#nvListe').innerHTML, /15:30/);
+  } finally { if (avant === undefined) delete process.env.TZ; else process.env.TZ = avant; }
+});

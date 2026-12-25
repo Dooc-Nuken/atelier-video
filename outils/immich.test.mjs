@@ -67,3 +67,14 @@ test('travail affiche ERREUR si Immich échoue à écrire', async () => {
     assert.notEqual(code, 0); assert.match(sortie, /ERREUR .*ENOSPC simulé/);
   } finally { serveur.closeAllConnections(); serveur.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('les vidéos envoyées par l’appli (montages et essais en points) ne sont pas proposées comme rushes', async () => {
+  const lire = fs.readFileSync;
+  mock.method(fs, 'readFileSync', (f, ...r) => /api-key$/.test(String(f)) ? 'cle-test\n' : lire(f, ...r));
+  const noms = ['PXL_1.mp4', 'prise-x-0m05.mp4', 'prise-x-1m20-onde-2.mp4', 'montages-prise-x.mp4', 'essai-1.mp4', 'entreprise-a.mp4'];
+  mock.method(globalThis, 'fetch', async (url) => new Response(String(url).includes('/search/') ? JSON.stringify({ assets: { items: noms.map((n) => ({ id: n, originalFileName: n })) } }) : ''));
+  try {
+    const immich = await import('./immich.mjs');
+    assert.deepEqual((await immich.liste()).map((v) => v.nom), ['PXL_1.mp4', 'entreprise-a.mp4']);
+  } finally { mock.restoreAll(); }
+});

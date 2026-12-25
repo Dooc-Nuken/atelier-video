@@ -75,17 +75,23 @@ $('#tourneAvant').onclick=()=>avance(-1);$('#tourneApres').onclick=()=>avance(1)
 $('#dlgTournage').onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:-1,PageDown:1,PageUp:-1}[e.key];if(d){e.preventDefault();avance(d)}};
 
 // ---------- Nouveau montage ----------
-let source=null, sourceTitre='', titrePropose='', rushs=[];
+let source=null, sourceTitre='', titrePropose='', rushs=[], scriptsPrets=false, ouverture=0;
 const SON_FAIBLE=-34, RECENT=864e5, TOURNE_RECENT=2*864e5;
-const dateRush=d=>new Date(d).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+// Immich donne l'heure locale de la prise de vue écrite comme de l'UTC (localDateTime) : la lire telle quelle.
+const dateRush=d=>new Date(d).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'UTC'});
+const ageRush=d=>{const x=new Date(d);return Date.now()-x.getTime()-x.getTimezoneOffset()*60000};
+// « Commencer » attend le rush et la liste des scripts : sinon Entrée lancerait sans le script tourné.
+const pretALancer=()=>{
+  $('#nvLancer').disabled=!source||!scriptsPrets||enTravail;
+  if(source&&!/^(INPUT|SELECT)$/.test(document.activeElement?.tagName))$('#nvLancer').focus(); // Entrée lance
+};
 // Le titre n'a pas à être tapé : nom du script, sinon nom du fichier ou date du rush. Un titre tapé reste.
 function proposeTitre(){
   const t=$('#nvTitre');if(t.value.trim()&&t.value!==titrePropose)return;
   t.value=titrePropose=($('#nvScript').value||sourceTitre).slice(0,80);
 }
 const metSource=(s,nom,titre=nom)=>{
-  source=s;sourceTitre=s?titre||'':'';if(s)proposeTitre();$('#nvSource').textContent=nom?'Choisi : '+nom:'Aucun rush choisi';$('#nvLancer').disabled=!s||enTravail;
-  if(s&&!/^(INPUT|SELECT)$/.test(document.activeElement?.tagName))$('#nvLancer').focus(); // Entrée lance
+  source=s;sourceTitre=s?titre||'':'';if(s)proposeTitre();$('#nvSource').textContent=nom?'Choisi : '+nom:'Aucun rush choisi';pretALancer();
   $$('#nvListe button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.id===s?.immich));
   // Un rush enregistré trop bas se refait mieux qu'il ne se rattrape : le dire avant de lancer le montage.
   const p=$('#nvSon');p.hidden=!s;p.textContent='Écoute du son…';
@@ -100,17 +106,20 @@ async function ouvreNouveau(){
   metSource(null);$('#nvTitre').value=titrePropose='';
   for(const [nom,defaut] of [['style','face'],['mode','texte']])$(`input[name=${nom}][value=${localStorage.getItem(nom)||defaut}]`).checked=true;
   resumeOptions(localStorage.getItem('style'),localStorage.getItem('mode'));$('#nvListe').innerHTML='<div class="rien">Chargement des vidéos d’Immich…</div>';$('#dlgNouveau').showModal();
+  scriptsPrets=false;const moi=++ouverture;$('#nvScript').innerHTML='<option value="">Chargement des scripts…</option>';$('#nvScript').value='';
   invoke('scripts').catch(()=>[]).then(l=>{
+    if(moi!==ouverture)return;
     scripts=l;$('#nvScript').innerHTML='<option value="">Sans script</option>'+l.map(s=>`<option>${esc(s.nom)}</option>`).join('');
     // Le script qu'on vient de tourner est choisi d'office.
     const t=lit('tourne');$('#nvScript').value=Date.now()-t.quand<TOURNE_RECENT&&l.some(s=>s.nom===t.nom)?t.nom:'';proposeTitre();
+    scriptsPrets=true;pretALancer();
   });
   try{
     const l=rushs=await invoke('immich_liste');
     $('#nvListe').innerHTML=l.map(v=>`<button type="button" data-id="${esc(v.id)}" data-nom="${esc(v.nom)}" aria-pressed="false"><img src="${esc(srcVignette(v.vignette))}" alt="">${esc(dateRush(v.date))}<small>${fmt((v.duree||0)/1000)}</small></button>`).join('')||'<div class="rien">Aucune vidéo dans Immich.</div>';
     // Le rush du jour est déjà choisi, sauf s'il a déjà servi : Entrée suffit.
     const v=l[0];
-    if(v&&!source&&Date.now()-new Date(v.date)<RECENT&&!lances().includes(v.id))metSource({immich:v.id},v.nom,'Rush du '+dateRush(v.date));
+    if(v&&!source&&ageRush(v.date)<RECENT&&!lances().includes(v.id))metSource({immich:v.id},v.nom,'Rush du '+dateRush(v.date));
   }catch(e){$('#nvListe').innerHTML=`<div class="rien">${esc(clair(e))} Choisir un fichier à la place.</div>`}
 }
 const lances=()=>JSON.parse(localStorage.getItem('lances')||'[]');
@@ -133,6 +142,7 @@ $('#nvFichier').onclick=async()=>{const f=await invoke('choisir_rush');if(f)metF
 $('#nvScript').onchange=proposeTitre;
 $('#formNouveau').onsubmit=e=>{
   e.preventDefault();const f=new FormData(e.target),titre=$('#nvTitre').value.trim();
+  if(!scriptsPrets){toast('Chargement des scripts…');return}
   if(!source||!titre){toast(source?'Donner un titre':'Choisir un rush');return}
   $('#dlgNouveau').close();
   localStorage.setItem('style',f.get('style'));localStorage.setItem('mode',f.get('mode'));rushLance=source.immich||'';
