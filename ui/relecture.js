@@ -189,8 +189,8 @@ function rendFiltres(){
 }
 // ---------- Couper et rogner ----------
 // Choix rangés avec les notes ; rien ne change dans la prise avant « Refaire le montage ». Clés, suivies d'un index de mot :
-// c (phrase 'coupée' ou 'gardée'), r (phrase rognée « début,fin » en images, + = plus long), i (idem pour une illustration), s (schéma en points), p (prise gardée, voir prises.js) ; g : image et son ; m : musique de fond.
-const CHOIX=/^([crisp]\d+|g|m)$/;
+// c (phrase 'coupée' ou 'gardée'), r (phrase rognée « début,fin » en images, + = plus long), i (idem pour une illustration), s (schéma en points), p (prise gardée, voir prises.js), k (mot parasite remis) ; g : image et son ; m : musique de fond.
+const CHOIX=/^([crispk]\d+|g|m)$/;
 const choix=p=>P.notes['c'+p.a];
 const mots=p=>p.words.filter(w=>!w.cut).map(w=>w.i);
 const im=x=>[Math.round((x?.debut||0)*30),Math.round((x?.fin||0)*30)];
@@ -201,11 +201,15 @@ const baseRogne=cle=>{
 };
 const rogne=cle=>P.notes[cle]?P.notes[cle].split(',').map(Number):baseRogne(cle);
 const rognes=()=>P.phrases.map(p=>{const m=mots(p),[d,f]=rogne('r'+p.a);return m.length&&(d||f)?{from:m[0],to:m.at(-1),debut:+(d/30).toFixed(4),fin:+(f/30).toFixed(4)}:null}).filter(Boolean);
+// Mots parasites de la phrase : chacun se remet seul, sans toucher au reste.
+const parasites=p=>(P.cfg.cuts||[]).filter(([a,b,r])=>r==='Mot parasite'&&a>=p.a&&b<=p.b);
+const htmlParasites=p=>choix(p)||p.etat==='coupée'?'':parasites(p).map(([a,b])=>`<button class="mot" data-mot="${a}" tabindex="-1">${P.notes['k'+a]?'Recouper':'Remettre'} « ${esc(P.words.slice(a,b+1).map(w=>w.text).join(' ').replace(/[.,!?…]+$/,''))} »</button>`).join(' ');
 function recalcule(){
+  const cuts=(P.cfg.cuts||[]).filter(([a,,r])=>!(r==='Mot parasite'&&P.notes['k'+a]));
   const W=P.words;P.garde=new Set();P.total=0;
   for(const p of P.phrases){
     const c=choix(p);p.etat=c||p.base;p.dur=0;
-    for(const w of p.words){if(c)w.cut=c==='coupée';else w.cut=motCoupe(w.i,P.cfg.cuts||[],P.cfg.choix,P.notes);if(!w.cut)P.garde.add(w.i)}
+    for(const w of p.words){if(c)w.cut=c==='coupée';else w.cut=motCoupe(w.i,cuts,P.cfg.choix,P.notes);if(!w.cut)P.garde.add(w.i)}
     if(!c){const n=p.words.filter(w=>w.cut).length;p.etat=n?n===p.words.length?'coupée':'partielle':'gardée'} // une prise choisie change l'état
   }
   P.plans=calcPlans(W,[...P.garde],P.cfg,rognes());
@@ -323,13 +327,13 @@ function rendListe(){
   let raisonPrec='';
   const html=P.phrases.map((p,k)=>{
     if(!visible(p,N,q))return'';
-    const raison=p.raison&&p.raison!==raisonPrec&&!(p.raison===RAISON_PRISE&&p.etat==='gardée')?p.raison:'';raisonPrec=p.raison;
+    const raison=p.raison&&p.words.some(w=>w.cut)&&p.raison!==raisonPrec&&!(p.raison===RAISON_PRISE&&p.etat==='gardée')?p.raison:'';raisonPrec=p.raison;
     const note=noteDe(p,N),meta=[p.groupe?N[cleChoix(p.groupe)]!=null?'Prise choisie':'À choisir':'',{coupée:'Coupée',partielle:'En partie coupée'}[p.etat],...p.illus.map(x=>'Illustration : '+x)].filter(Boolean).join(', ');
     return `<div class="ph${k===actif?' actif':''}${choix(p)?' change':''}" data-k="${k}" id="ph${k}">
       <div class="tc"><b title="Dans le montage">${p.dur?fmt(p.pos):'—'}</b><small>rush ${fmt(p.rush)}</small></div>
       <button class="coupe" data-k="${k}" tabindex="-1">${choix(p)?'Annuler':p.etat==='coupée'?'Remettre':'Couper'}</button>
       <div><div class="txt">${p.words.map(w=>w.i===enCorrection?`<input class="fix" data-i="${w.i}" value="${esc(w.t)}" size="${Math.max(4,w.t.length+2)}" aria-label="Corriger le mot">`:`<span class="w${w.cut?' cut':''}" data-i="${w.i}">${esc(w.t)}</span>`).join(' ')}</div>
-        ${meta?`<div class="meta">${esc(meta)}</div>`:''}${raison?`<div class="raison">Raison : ${esc(raison)}</div>`:''}${k===actif?panneau(p)+(p.groupe?htmlPrises(p.groupe,P.words,N):''):''}</div>
+        ${meta?`<div class="meta">${esc(meta)}</div>`:''}${raison?`<div class="raison">Raison : ${esc(raison)}</div>`:''}${htmlParasites(p)}${k===actif?panneau(p)+(p.groupe?htmlPrises(p.groupe,P.words,N):''):''}</div>
       <div class="note">${note||k===actif?`<textarea placeholder="Note pour cette phrase" data-k="${k}" rows="${Math.min(4,1+(note.match(/\n/g)||[]).length)}">${esc(note)}</textarea>`:`<button class="ajout" data-k="${k}" tabindex="-1">+ Note</button>`}</div>
     </div>`}).join('');
   $('#liste').innerHTML=html||`<div class="rien">${filtre==='notées'?'Aucune note. Choisir une phrase puis appuyer sur N.':'Aucune phrase ne correspond.'}</div>`;
@@ -432,6 +436,7 @@ $('#liste').addEventListener('click',e=>{
   const l=e.target.closest('[data-lire]');if(l){const [d,f]=l.dataset.lire.split(',').map(Number);metVue('rush');vb.currentTime=d;arretA=f;vb.play().catch(()=>{});return}
   const g=e.target.closest('[data-prise]');if(g){metChoix(Object.entries(choisitPrise(P.phrases[actif].groupe,+g.dataset.prise)));return}
   if(e.target.closest('.prises'))return;
+  const m=e.target.closest('[data-mot]');if(m){const k='k'+m.dataset.mot;metChoix([[k,P.notes[k]?null:'1']]);return}
   const c=e.target.closest('.coupe');if(c){bascule(+c.dataset.k);return}
   const a=e.target.closest('.ajout');if(a){focusNote(+a.dataset.k);return}
   const d=e.target.closest('.ph');if(d&&e.detail<2)choisit(+d.dataset.k,{defile:false});

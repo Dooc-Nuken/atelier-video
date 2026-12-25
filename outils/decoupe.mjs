@@ -32,6 +32,43 @@ function retrouve(a, b) {
 // `y` ne fait que redire la fin de `x` (« 30 secondes de ma voix, 5 minutes de travail. … 5 minutes de travail. »).
 const finSeule = (x, y) => y.m.length >= 3 && y.m.length < x.m.length && y.m.every((m, i) => m === x.m[x.m.length - y.m.length + i]);
 
+// Mots parasites (#23). Ils ont aussi un sens normal, et couper un vrai mot est plus grave que laisser un parasite :
+// une pause ne suffit pas, il faut aussi la place dans la phrase et souvent la virgule de la transcription.
+// Jamais seuls : « voilà », « quoi », « tu vois » en début de phrase, « bon » en fin, un prénom « Ben ».
+const SURS = ['bah', 'du coup', 'en fait', 'bon ben'].map((e) => e.split(' ')); // en début de phrase
+const ENTRE_VIRGULES = new Set(['bah', 'ben', 'du coup', 'en fait', 'genre']);
+const EN_FIN = new Set(['bah', 'du coup', 'en fait', 'voila', 'quoi']); // après une virgule, avant un point
+const APRES_BON = new Set("alors donc on je j'ai nous maintenant aujourd'hui".split(' '));
+function motsParasites(words, W, pause) {
+  const txt = (i) => words[i]?.text ?? '', virgule = (i) => /,$/.test(txt(i)), debut = (i) => i === 0 || /[.?!…]$/.test(txt(i - 1));
+  const suit = (z) => virgule(z - 1) || pause(z) >= 0.2 && !/[?!]$/.test(txt(z - 1));
+  const dit = (i, e) => e.every((m, k) => W[i + k] === m && (!k || pause(i + k) < 0.2 && !/[.?!…,]$/.test(txt(i + k - 1))));
+  // Fin d'une suite de parasites sûrs collés ou séparés par une virgule (« bah du coup »), ou i.
+  const surs = (i) => {
+    let z = i;
+    for (let e; (e = SURS.find((x) => dit(z, x))) && (z === i || pause(z) < 0.2 || virgule(z - 1)) && (z === i || !debut(z));) z += e.length;
+    return z;
+  };
+  const l = [];
+  for (let a = 0; a < words.length; a++) {
+    if (debut(a)) {
+      // « Bon, du coup, » : « bon » ou « ben » devant un parasite sûr part avec lui.
+      const d = (W[a] === 'bon' || W[a] === 'ben') && (virgule(a) || pause(a + 1) < 0.2) && surs(a + 1) > a + 1 ? a + 1 : a;
+      const z = surs(d);
+      // « du coup de fil », « en fait de sport » : de vrais mots.
+      if (z > d && suit(z) && !/^(de$|d')/.test(W[z] ?? '')) { l.push([a, z - 1]); a = z - 1; continue; }
+      if (W[a] === 'bon' && virgule(a) && pause(a + 1) >= 0.2 && APRES_BON.has(W[a + 1])) { l.push([a, a]); continue; }
+    }
+    const e = [...ENTRE_VIRGULES, ...EN_FIN].map((x) => x.split(' ')).find((x) => dit(a, x));
+    if (!e) { if (W[a] === 'bah' && pause(a) >= 0.2 && pause(a + 1) >= 0.2) l.push([a, a]); continue; }
+    const z = a + e.length, nom = e.join(' '), apresVirgule = !debut(a) && virgule(a - 1);
+    const entre = apresVirgule && virgule(z - 1) && ENTRE_VIRGULES.has(nom) && !/^[A-Z]/.test(txt(a));
+    const fin = apresVirgule && EN_FIN.has(nom) && (/[.…]$/.test(txt(z - 1)) || z === words.length && !/[?!]$/.test(txt(z - 1)));
+    if (entre || fin || nom === 'bah' && pause(a) >= 0.2 && pause(z) >= 0.2) { l.push([a, z - 1]); a = z - 1; }
+  }
+  return l;
+}
+
 export const decoupe = (words, script = '') => prises(words, script).cuts;
 
 export function prises(words, script = '', scores = null) {
@@ -58,11 +95,13 @@ export function prises(words, script = '', scores = null) {
     else if (DOUBLE.has(m) && W[i + 1] === m) coupe(i, i, 'Mot dit deux fois');
   });
 
+  motsParasites(words, W, pause).forEach(([a, b]) => coupe(a, b, 'Mot parasite'));
+
   // 3. Phrases restantes
   const phrases = [];
   let p = null;
   words.forEach((w, i) => {
-    if (raison[i] && !/Hésitation|deux fois/.test(raison[i])) { p = null; return; }
+    if (raison[i] && !/Hésitation|deux fois|parasite/.test(raison[i])) { p = null; return; }
     if (!p || pause(i) > 0.6 || /[.?!…]$/.test(words[i - 1].text)) phrases.push(p = { a: i, b: i });
     p.b = i;
   });
