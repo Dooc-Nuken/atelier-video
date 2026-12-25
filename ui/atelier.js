@@ -2,10 +2,16 @@
 const STYLES={face:'Face caméra',points:'Points'};
 
 // ---------- Explorateur et Immich ----------
+const envois=new Set();
 const GESTES={
   montrer:id=>invoke('montrer',{id}),
-  voir:async id=>{toast('Recherche dans Immich…');if(!await invoke('immich_voir',{id}))toast('Pas dans Immich. Cliquer « Envoyer dans Immich ».')},
-  envoyer:async id=>{toast('Envoi dans Immich…');toast(await invoke('immich_envoyer',{id})==='deja'?'Déjà dans Immich, album « Montages finis »':'Envoyée dans Immich, album « Montages finis »')},
+  voir:async id=>{if(!await attends('Recherche dans Immich…',invoke('immich_voir',{id})))toast('Pas dans Immich. Cliquer « Envoyer dans Immich ».')},
+  envoyer:async id=>{
+    if(envois.has(id)){toast('Envoi déjà en cours');return}
+    envois.add(id);
+    try{toast(await attends('Envoi dans Immich…',invoke('immich_envoyer',{id}))==='deja'?'Déjà dans Immich, album « Montages finis »':'Envoyée dans Immich, album « Montages finis »')}
+    finally{envois.delete(id)}
+  },
 };
 async function geste(g,id=courant){
   if(!id){toast('Choisir une vidéo d’abord');return}

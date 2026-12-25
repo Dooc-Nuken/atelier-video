@@ -56,9 +56,12 @@ export async function ouvreAppli({ immich = [], scripts = [], stockage = {} } = 
   for (const f of ['boutons.js', 'plans.js', 'prises.js', 'relecture.js', 'vignette.js', 'atelier.js', 'reglages.js', 'modifier.js']) vm.runInContext(lis(f), contexte, { filename: f });
   for (let i = 0; i < 5; i++) await tour();
 
+  // Horloge pilotée par le test.
+  vm.runInContext('{const vrai=Date.now;globalThis.avance=0;Date.now=()=>vrai()+globalThis.avance}', contexte);
+
   const calme = async () => { for (let i = 0; i < 5; i++) await tour(); };
   return {
-    $, appels, prises, retenus, stockage: localStorage, calme,
+    avance: (secondes) => { contexte.avance += secondes * 1000; }, document, $, appels, prises, retenus, stockage: localStorage, calme,
     js: (code) => vm.runInContext(code, contexte),
     appels_de: (cmd) => appels.filter(([c]) => c === cmd).map(([, a]) => a),
     evenement: async (nom, payload) => { ecoutes[nom]?.({ payload }); await calme(); },
