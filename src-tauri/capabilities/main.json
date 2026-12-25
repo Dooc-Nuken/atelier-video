@@ -1,5 +1,5 @@
 {
   "identifier": "main",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-destroy"]
+  "permissions": ["core:default", "core:window:allow-destroy", "core:window:allow-request-user-attention"]
 }

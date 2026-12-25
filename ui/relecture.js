@@ -5,7 +5,19 @@ const fmt=t=>{const m=Math.floor(t/60);return m+':'+(t-m*60).toFixed(1).padStart
 const pluriel=(n,m)=>`${n} ${m}${n>1?'s':''}`;
 const vr=$('#vr'), vb=$('#vb');
 let P=null, actif=-1, joue=-1, filtre='toutes', vue=localStorage.getItem('vue')||'montage', banque=null, res='clips', biblio=[], courant='', enTravail=false;
-const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('vu');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('vu'),2600)};
+const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('vu');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('vu'),Math.max(2600,t.length*70))};
+
+// ---------- Attentes ----------
+// Rien ne tourne sans un message qui reste à l'écran, avec le temps écoulé : on voit que l'appli n'est pas figée.
+const depuis=t0=>{const s=Math.round((Date.now()-t0)/1000);return s<3?'':` · ${s<60?s+' s':`${Math.floor(s/60)} min ${String(s%60).padStart(2,'0')}`}`};
+const attentes=[];
+const rendAttentes=()=>{const l=attentes.filter(a=>a.vue);$('#attente').hidden=!l.length;$('#attenteTexte').textContent=l.map(a=>a.texte+depuis(a.t0)).join(' — ')};
+async function attends(texte,promesse){
+  const a={texte,t0:Date.now(),vue:false};attentes.push(a);
+  const delai=setTimeout(()=>{a.vue=true;rendAttentes()},400),tic=setInterval(rendAttentes,1000); // rien pour une réponse immédiate
+  try{return await promesse}
+  finally{clearTimeout(delai);clearInterval(tic);attentes.splice(attentes.indexOf(a),1);rendAttentes()}
+}
 
 const ACTIONS={
   copier:{nom:'Copier les consignes',touche:'C',fait:()=>copier()},
@@ -152,7 +164,7 @@ let demande=0;
 async function charge(n){
   const moi=++demande;marque(n);
   let d;
-  try{d=await invoke('lire_prise',{nom:n})}
+  try{d=await attends('Ouverture de la prise…',invoke('lire_prise',{nom:n}))}
   catch(e){
     if(moi!==demande)return;
     P=null;for(const v of [vr,vb]){v.removeAttribute('src');v.load()}
@@ -275,13 +287,19 @@ $('#ecouter').onclick=()=>{
 // ---------- Travaux longs ----------
 async function lance(travail,nom=P.name){
   if(enTravail){toast('Un travail est déjà en cours');return}
-  enTravail=true;vr.pause();vb.pause();$('#travailTexte').textContent='Démarrage…';$('#travail').hidden=false;$('#refaire').disabled=true;
+  enTravail=true;vr.pause();vb.pause();$('#travail').hidden=false;$('#refaire').disabled=true;
+  etapeTravail='Démarrage…';debutTravail=Date.now();rendTravail();clearInterval(ticTravail);ticTravail=setInterval(rendTravail,1000);
   try{await invoke('lancer_travail',{nom,travail})}catch(e){finTravail({erreur:clair(e)})}
 }
+let etapeTravail='', debutTravail=0, ticTravail=0;
+const rendTravail=()=>$('#travailTexte').textContent=etapeTravail+depuis(debutTravail);
 async function finTravail(d){
+  clearInterval(ticTravail);
+  // Fenêtre derrière une autre : l'icône de la barre des tâches clignote, fini ou échoué.
+  if(!document.hasFocus()&&d.erreur!=='Arrêté')window.__TAURI__.window.getCurrentWindow().requestUserAttention?.(2)?.catch(()=>{});
   enTravail=false;$('#travail').hidden=true;if(P)rendChanges();
   if(d.erreur){$('#etatTravail').textContent=d.erreur;if(d.erreur==='Arrêté')toast('Travail arrêté');else $('#dlgTravail').showModal();return}
-  await rendBiblio();
+  await attends('Travail fini, relecture du NAS…',rendBiblio());
   if(d.quoi==='points')return fini('Essai en points prêt','Rangé avec les essais en points sur ce PC. Ton montage n’a pas changé.',d.resultat,false);
   if(d.quoi==='nouveau'){
     // Ce rush a servi : il ne sera plus choisi d'office.
@@ -297,7 +315,7 @@ async function finTravail(d){
   if(P?.name===d.nom)await charge(d.resultat);
   fini('Montage prêt',d.resultat===d.nom?'Rangé sur le NAS, dans « livrables ».':'Nouvelle version rangée sur le NAS, dans « livrables ». L’ancienne est toujours là.',d.resultat);
 }
-window.__TAURI__.event.listen('travail',({payload:d})=>d.etape?$('#travailTexte').textContent=d.etape:finTravail(d));
+window.__TAURI__.event.listen('travail',({payload:d})=>d.etape?(etapeTravail=d.etape,rendTravail()):finTravail(d));
 $('#arreter').onclick=()=>invoke('arreter_travail');
 let choixEnvoyes=[], rushLance='';
 const aDecider=p=>p.groupe&&P.notes[cleChoix(p.groupe)]==null;
