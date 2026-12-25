@@ -5,6 +5,8 @@ const nu = (t) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').repla
 const CLAP = /^(coupe|coupes|coupee|coupez|couper)$/, ANNONCE = /^(passage|prise|plan|scene)$/, RATE = /^(rate|ratee|rates|mauvaise|poubelle)$/;
 const HESITE = /^(euh+|heu+|hum+|hmm+|mmh*)$/;
 const DOUBLE = new Set("je tu il elle on le la les un une des de du et que qui mais pour dans ca c'est j'ai".split(' '));
+// Mots parasites (#23). Ils ont aussi un sens normal : coupés seulement quand ils sont isolés. « quoi » : en fin de phrase seulement.
+const PARASITES = ['du coup', 'en fait', 'tu vois', 'bah', 'ben', 'bon', 'voila', 'genre', 'quoi'].map((e) => e.split(' '));
 export const RAISON_PRISE = 'Autre prise, à choisir'; // même texte que ui/prises.js
 
 // Score d'une prise dans projet/scores.json (video-ia#32) : moyenne des phrases qui commencent dedans, ou null.
@@ -58,11 +60,26 @@ export function prises(words, script = '', scores = null) {
     else if (DOUBLE.has(m) && W[i + 1] === m) coupe(i, i, 'Mot dit deux fois');
   });
 
+  // Des parasites qui se suivent sans pause comptent ensemble (« bah du coup, … »). Isolés :
+  // en début de phrase et suivis d'une pause, en fin de phrase après une virgule ou une pause, ou entre deux pauses.
+  // La fin seule ne suffit pas : « c'est bon. » reste entier.
+  const finit = (i) => /[.?!…]$/.test(words[i]?.text ?? ''), debute = (i) => i === 0 || finit(i - 1) || pause(i) > 0.6;
+  const parasite = (i) => PARASITES.find((e) => e.every((m, k) => W[i + k] === m && (!k || pause(i + k) < 0.2 && !finit(i + k - 1))));
+  for (let a = 0; a < words.length; a++) {
+    let z = a, seulQuoi = true;
+    for (let e; (e = parasite(z)) && (z === a || pause(z) < 0.2 && !debute(z));) { seulQuoi &&= e[0] === 'quoi'; z += e.length; }
+    if (z === a) continue;
+    const avant = pause(a) >= 0.2, apres = pause(z) >= 0.2, fin = finit(z - 1) || z === words.length || pause(z) > 0.6;
+    const isole = fin && (debute(a) || avant || /,$/.test(words[a - 1].text)) || !seulQuoi && apres && (debute(a) || avant);
+    if (isole) coupe(a, z - 1, 'Mot parasite');
+    a = z - 1;
+  }
+
   // 3. Phrases restantes
   const phrases = [];
   let p = null;
   words.forEach((w, i) => {
-    if (raison[i] && !/Hésitation|deux fois/.test(raison[i])) { p = null; return; }
+    if (raison[i] && !/Hésitation|deux fois|parasite/.test(raison[i])) { p = null; return; }
     if (!p || pause(i) > 0.6 || /[.?!…]$/.test(words[i - 1].text)) phrases.push(p = { a: i, b: i });
     p.b = i;
   });
