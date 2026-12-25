@@ -5,8 +5,6 @@ const nu = (t) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').repla
 const CLAP = /^(coupe|coupes|coupee|coupez|couper)$/, ANNONCE = /^(passage|prise|plan|scene)$/, RATE = /^(rate|ratee|rates|mauvaise|poubelle)$/;
 const HESITE = /^(euh+|heu+|hum+|hmm+|mmh*)$/;
 const DOUBLE = new Set("je tu il elle on le la les un une des de du et que qui mais pour dans ca c'est j'ai".split(' '));
-// Mots parasites (#23). Ils ont aussi un sens normal : coupés seulement quand ils sont isolés. « quoi » : en fin de phrase seulement.
-const PARASITES = ['du coup', 'en fait', 'tu vois', 'bah', 'ben', 'bon', 'voila', 'genre', 'quoi'].map((e) => e.split(' '));
 export const RAISON_PRISE = 'Autre prise, à choisir'; // même texte que ui/prises.js
 
 // Score d'une prise dans projet/scores.json (video-ia#32) : moyenne des phrases qui commencent dedans, ou null.
@@ -34,6 +32,43 @@ function retrouve(a, b) {
 // `y` ne fait que redire la fin de `x` (« 30 secondes de ma voix, 5 minutes de travail. … 5 minutes de travail. »).
 const finSeule = (x, y) => y.m.length >= 3 && y.m.length < x.m.length && y.m.every((m, i) => m === x.m[x.m.length - y.m.length + i]);
 
+// Mots parasites (#23). Ils ont aussi un sens normal, et couper un vrai mot est plus grave que laisser un parasite :
+// une pause ne suffit pas, il faut aussi la place dans la phrase et souvent la virgule de la transcription.
+// Jamais seuls : « voilà », « quoi », « tu vois » en début de phrase, « bon » en fin, un prénom « Ben ».
+const SURS = ['bah', 'du coup', 'en fait', 'bon ben'].map((e) => e.split(' ')); // en début de phrase
+const ENTRE_VIRGULES = new Set(['bah', 'ben', 'du coup', 'en fait', 'genre']);
+const EN_FIN = new Set(['bah', 'du coup', 'en fait', 'voila', 'quoi']); // après une virgule, avant un point
+const APRES_BON = new Set("alors donc on je j'ai nous maintenant aujourd'hui".split(' '));
+function motsParasites(words, W, pause) {
+  const txt = (i) => words[i]?.text ?? '', virgule = (i) => /,$/.test(txt(i)), debut = (i) => i === 0 || /[.?!…]$/.test(txt(i - 1));
+  const suit = (z) => virgule(z - 1) || pause(z) >= 0.2 && !/[?!]$/.test(txt(z - 1));
+  const dit = (i, e) => e.every((m, k) => W[i + k] === m && (!k || pause(i + k) < 0.2 && !/[.?!…,]$/.test(txt(i + k - 1))));
+  // Fin d'une suite de parasites sûrs collés ou séparés par une virgule (« bah du coup »), ou i.
+  const surs = (i) => {
+    let z = i;
+    for (let e; (e = SURS.find((x) => dit(z, x))) && (z === i || pause(z) < 0.2 || virgule(z - 1)) && (z === i || !debut(z));) z += e.length;
+    return z;
+  };
+  const l = [];
+  for (let a = 0; a < words.length; a++) {
+    if (debut(a)) {
+      // « Bon, du coup, » : « bon » ou « ben » devant un parasite sûr part avec lui.
+      const d = (W[a] === 'bon' || W[a] === 'ben') && (virgule(a) || pause(a + 1) < 0.2) && surs(a + 1) > a + 1 ? a + 1 : a;
+      const z = surs(d);
+      // « du coup de fil », « en fait de sport » : de vrais mots.
+      if (z > d && suit(z) && !/^(de$|d')/.test(W[z] ?? '')) { l.push([a, z - 1]); a = z - 1; continue; }
+      if (W[a] === 'bon' && virgule(a) && pause(a + 1) >= 0.2 && APRES_BON.has(W[a + 1])) { l.push([a, a]); continue; }
+    }
+    const e = [...ENTRE_VIRGULES, ...EN_FIN].map((x) => x.split(' ')).find((x) => dit(a, x));
+    if (!e) { if (W[a] === 'bah' && pause(a) >= 0.2 && pause(a + 1) >= 0.2) l.push([a, a]); continue; }
+    const z = a + e.length, nom = e.join(' '), apresVirgule = !debut(a) && virgule(a - 1);
+    const entre = apresVirgule && virgule(z - 1) && ENTRE_VIRGULES.has(nom) && !/^[A-Z]/.test(txt(a));
+    const fin = apresVirgule && EN_FIN.has(nom) && (/[.…]$/.test(txt(z - 1)) || z === words.length && !/[?!]$/.test(txt(z - 1)));
+    if (entre || fin || nom === 'bah' && pause(a) >= 0.2 && pause(z) >= 0.2) { l.push([a, z - 1]); a = z - 1; }
+  }
+  return l;
+}
+
 export const decoupe = (words, script = '') => prises(words, script).cuts;
 
 export function prises(words, script = '', scores = null) {
@@ -60,20 +95,7 @@ export function prises(words, script = '', scores = null) {
     else if (DOUBLE.has(m) && W[i + 1] === m) coupe(i, i, 'Mot dit deux fois');
   });
 
-  // Des parasites qui se suivent sans pause comptent ensemble (« bah du coup, … »). Isolés :
-  // en début de phrase et suivis d'une pause, en fin de phrase après une virgule ou une pause, ou entre deux pauses.
-  // La fin seule ne suffit pas : « c'est bon. » reste entier.
-  const finit = (i) => /[.?!…]$/.test(words[i]?.text ?? ''), debute = (i) => i === 0 || finit(i - 1) || pause(i) > 0.6;
-  const parasite = (i) => PARASITES.find((e) => e.every((m, k) => W[i + k] === m && (!k || pause(i + k) < 0.2 && !finit(i + k - 1))));
-  for (let a = 0; a < words.length; a++) {
-    let z = a, seulQuoi = true;
-    for (let e; (e = parasite(z)) && (z === a || pause(z) < 0.2 && !debute(z));) { seulQuoi &&= e[0] === 'quoi'; z += e.length; }
-    if (z === a) continue;
-    const avant = pause(a) >= 0.2, apres = pause(z) >= 0.2, fin = finit(z - 1) || z === words.length || pause(z) > 0.6;
-    const isole = fin && (debute(a) || avant || /,$/.test(words[a - 1].text)) || !seulQuoi && apres && (debute(a) || avant);
-    if (isole) coupe(a, z - 1, 'Mot parasite');
-    a = z - 1;
-  }
+  motsParasites(words, W, pause).forEach(([a, b]) => coupe(a, b, 'Mot parasite'));
 
   // 3. Phrases restantes
   const phrases = [];
